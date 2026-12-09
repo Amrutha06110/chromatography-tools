@@ -24,10 +24,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from chromatography.core import (  # noqa: E402
+    MW_STANDARD_KITS,
     GCChromatogram,
     HPLCChromatogram,
     IonChromatogram,
     SECChromatogram,
+    fit_mw_calibration,
 )
 
 OUT = ROOT / "annotator" / "golden" / "parity.json"
@@ -126,6 +128,37 @@ def savgol_uses_fma() -> bool:
     return bool(hits == 54)
 
 
+def calibration_cases():
+    """MW calibration (log10 MW vs retention time) cases for the JS port."""
+    kit = [m for _, m in MW_STANDARD_KITS["biorad-gfs"][1]]
+    sets = [
+        ("biorad-a", [8.6, 10.9, 12.8, 14.3, 17.9], kit),
+        ("biorad-b", [9.137, 11.482, 13.905, 15.261, 19.004], kit),
+        ("biorad-4", [9.137, 11.482, 13.905, 15.261], kit[:4]),
+        ("two-points", [10.0, 15.0], [150.0, 15.0]),
+        ("exact-line", [5.0, 7.5, 10.0, 12.5], [10 ** (4 - 0.25 * t) for t in [5.0, 7.5, 10.0, 12.5]]),
+        ("non-monotonic", [8.0, 9.0, 13.0, 14.0, 15.0], [670.0, 158.0, 300.0, 17.0, 1.35]),
+        ("duplicate-times", [10.0, 10.0, 12.0], [100.0, 90.0, 10.0]),
+    ]
+    out = []
+    for name, t, m in sets:
+        for deg in (1, 2, 3):
+            case = {"id": f"{name}/deg{deg}", "times": t, "mw_kda": m, "degree": deg}
+            try:
+                c = fit_mw_calibration(t, m, deg)
+            except ValueError as exc:
+                case["expected"] = {"error": str(exc)}
+            else:
+                grid = np.linspace(min(t) - 1.0, max(t) + 1.0, 9)
+                case["expected"] = {
+                    "coefficients": list(c.coefficients), "r2": c.r2, "residual_pct": list(c.residual_pct),
+                    "t_min": c.t_min, "t_max": c.t_max, "monotonic": c.monotonic,
+                    "grid": grid.tolist(), "log_mw": [float(v) for v in c.log_mw(grid)],
+                }
+            out.append(case)
+    return out
+
+
 def build():
     data = {k: read_two_col_csv(ROOT / v) for k, v in FILES.items()}
     syn = synthetic()
@@ -137,6 +170,8 @@ def build():
         "synthetic": {k: {"time": a.tolist(), "intensity": b.tolist()} for k, (a, b) in syn.items()},
         "savgol": [],
         "cases": [],
+        "calibration": calibration_cases(),
+        "kits": {k: {"title": v[0], "standards": [list(x) for x in v[1]]} for k, v in MW_STANDARD_KITS.items()},
     }
     # --- Savitzky-Golay vs scipy (mode="interp") ---
     for src, (w, p) in [("TestFile", (11, 3)), ("TestFile", (7, 3)), ("TestFile", (15, 3)), ("TestFile2", (11, 3)),
@@ -219,7 +254,8 @@ def main():
         return 0
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(text + "\n")
-    print(f"wrote {OUT.relative_to(ROOT)}: {len(out['cases'])} cases, {len(out['savgol'])} savgol arrays")
+    print(f"wrote {OUT.relative_to(ROOT)}: {len(out['cases'])} cases, {len(out['savgol'])} savgol arrays, "
+          f"{len(out['calibration'])} calibration fits")
     return 0
 
 

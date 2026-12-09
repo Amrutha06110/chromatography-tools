@@ -510,8 +510,101 @@
     return [l, r];
   }
 
+  // ------------------------------------------------------------ MW calibration
+  /**
+   * Port of core.py fit_mw_calibration: least-squares polynomial fit of
+   * log10(MW / kDa) against retention time. Solved by Householder QR in a
+   * centred, scaled variable u = (t - c) / s (well conditioned for cubics);
+   * predictions are evaluated in that form. Throws Error on invalid input
+   * with the same rules as core.py.
+   */
+  function fitCalibration(times, mwKda, degree) {
+    degree = degree == null ? 1 : degree;
+    if ([1, 2, 3].indexOf(degree) < 0) throw new Error("degree must be 1, 2 or 3");
+    const n = times.length;
+    if (mwKda.length !== n) throw new Error("times and mw_kda must be 1-D and the same length");
+    for (let i = 0; i < n; i++) if (!isFinite(times[i]) || !isFinite(mwKda[i]) || !(mwKda[i] > 0)) throw new Error("times must be finite and MWs positive");
+    const distinct = new Set(Array.from(times)).size;
+    if (distinct < degree + 1) throw new Error("a degree-" + degree + " fit needs at least " + (degree + 1) + " standards at distinct times");
+    const t = Array.from(times, Number), y = Array.from(mwKda, function (m) { return Math.log10(m); });
+    let c = 0; for (const v of t) c += v; c /= n;
+    let sc = 0; for (const v of t) sc = Math.max(sc, Math.abs(v - c)); if (!(sc > 0)) sc = 1;
+    const m = degree + 1;
+    // A (n x m) column-major copy, b (n)
+    const A = []; for (let j = 0; j < m; j++) A.push(t.map(function (v) { return Math.pow((v - c) / sc, j); }));
+    const b = y.slice();
+    for (let k = 0; k < m; k++) {
+      let nrm = 0; for (let i = k; i < n; i++) nrm = Math.hypot(nrm, A[k][i]);
+      if (nrm === 0) continue;
+      const alpha = A[k][k] > 0 ? -nrm : nrm;
+      const v = new Array(n).fill(0);
+      for (let i = k; i < n; i++) v[i] = A[k][i];
+      v[k] -= alpha;
+      let vv = 0; for (let i = k; i < n; i++) vv += v[i] * v[i];
+      if (vv === 0) continue;
+      for (let j = k; j < m; j++) {
+        let d = 0; for (let i = k; i < n; i++) d += v[i] * A[j][i];
+        const f = 2 * d / vv; for (let i = k; i < n; i++) A[j][i] -= f * v[i];
+      }
+      let d = 0; for (let i = k; i < n; i++) d += v[i] * b[i];
+      const f = 2 * d / vv; for (let i = k; i < n; i++) b[i] -= f * v[i];
+    }
+    const beta = new Array(m).fill(0);
+    for (let k = m - 1; k >= 0; k--) {
+      let sum = b[k]; for (let j = k + 1; j < m; j++) sum -= A[j][k] * beta[j];
+      beta[k] = sum / A[k][k];
+    }
+    const logMW = function (tt) { const u = (tt - c) / sc; let r = 0; for (let k = m - 1; k >= 0; k--) r = r * u + beta[k]; return r; };
+    // raw coefficients (np.polyfit order) for reporting
+    const raw = new Array(m).fill(0); // raw[j] = coefficient of t^j
+    for (let k = 0; k < m; k++) {
+      for (let j = 0; j <= k; j++) raw[j] += beta[k] * binom(k, j) * Math.pow(-c, k - j) / Math.pow(sc, k);
+    }
+    const coefficients = raw.slice().reverse();
+    let ym = 0; for (const v of y) ym += v; ym /= n;
+    let ssr = 0, sst = 0;
+    const resid = [];
+    for (let i = 0; i < n; i++) { const f = logMW(t[i]); ssr += (y[i] - f) * (y[i] - f); sst += (y[i] - ym) * (y[i] - ym); resid.push((Math.pow(10, f) / mwKda[i] - 1) * 100); }
+    const tMin = Math.min.apply(null, t), tMax = Math.max.apply(null, t);
+    // derivative dlogMW/dt in u: (1/s) * sum k beta_k u^(k-1)
+    const dlog = function (tt) { const u = (tt - c) / sc; let r = 0; for (let k = m - 1; k >= 1; k--) r = r * u + k * beta[k]; return r / sc; };
+    const pts = [tMin, tMax];
+    if (degree === 2 && beta[2] !== 0) { const r = c + sc * (-beta[1] / (2 * beta[2])); if (r > tMin && r < tMax) pts.push(r); }
+    if (degree === 3) {
+      const qa = 3 * beta[3], qb = 2 * beta[2], qc = beta[1];
+      if (qa === 0) { if (qb !== 0) { const r = c + sc * (-qc / qb); if (r > tMin && r < tMax) pts.push(r); } }
+      else {
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc >= 0) for (const sg of [-1, 1]) { const r = c + sc * ((-qb + sg * Math.sqrt(disc)) / (2 * qa)); if (r > tMin && r < tMax) pts.push(r); }
+      }
+    }
+    pts.sort(function (a, b2) { return a - b2; });
+    let monotonic = dlog(tMin) < 0 && dlog(tMax) < 0;
+    for (let i = 0; i + 1 < pts.length && monotonic; i++) if (!(dlog((pts[i] + pts[i + 1]) / 2) < 0)) monotonic = false;
+    const cal = {
+      degree: degree, coefficients: coefficients, center: c, scale: sc, beta: beta,
+      times: t, mwKda: Array.from(mwKda, Number), n: n, dof: n - m,
+      r2: sst > 0 ? 1 - ssr / sst : NaN, residualPct: resid, tMin: tMin, tMax: tMax, monotonic: monotonic,
+      logMW: logMW,
+      mw: function (tt) { return Math.pow(10, logMW(tt)); },
+      extrapolated: function (tt) { return tt < tMin || tt > tMax; },
+    };
+    /** Retention time for a MW inside the calibrated range (monotonic fits only), else null. */
+    cal.timeFor = function (mw) {
+      if (!monotonic) return null;
+      const L = Math.log10(mw);
+      let lo = tMin, hi = tMax;
+      if (L > logMW(lo) || L < logMW(hi)) return null;
+      for (let i = 0; i < 100; i++) { const mid = (lo + hi) / 2; if (logMW(mid) > L) lo = mid; else hi = mid; }
+      return (lo + hi) / 2;
+    };
+    return cal;
+  }
+  function binom(n, k) { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; }
+
   return {
     VERSION: "1.0.0",
+    fitCalibration: fitCalibration,
     TECHNIQUES: TECHNIQUES,
     BASELINES: BASELINES,
     savgol: savgol,

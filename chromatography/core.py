@@ -83,6 +83,116 @@ def peak_baseline(
 
 
 # ======================================================================
+# Molecular-weight calibration (SEC with protein standards)
+# ======================================================================
+
+#: Built-in standard mixes: ``{key: (title, [(name, MW in kDa), ...])}``.
+MW_STANDARD_KITS: dict[str, tuple[str, list[tuple[str, float]]]] = {
+    "biorad-gfs": (
+        "Bio-Rad gel filtration standard",
+        [
+            ("Thyroglobulin (bovine)", 670.0),
+            ("\u03b3-globulin (bovine)", 158.0),
+            ("Ovalbumin (chicken)", 44.0),
+            ("Myoglobin (horse)", 17.0),
+            ("Vitamin B12", 1.35),
+        ],
+    ),
+}
+
+
+@dataclass(frozen=True)
+class MWCalibration:
+    """``log10(MW / kDa)`` as a polynomial in retention time, fitted to standards.
+
+    Use :func:`fit_mw_calibration` to build one.  Calling the object maps
+    retention times to MW in kDa, so it can be passed to
+    :class:`SECChromatogram` as ``mw_calibration``.
+    """
+
+    degree: int
+    #: Polynomial coefficients in ``np.polyfit`` order (highest power first),
+    #: for ``log10(MW / kDa)`` as a function of retention time (min).
+    coefficients: tuple[float, ...]
+    times: tuple[float, ...]
+    mw_kda: tuple[float, ...]
+    r2: float
+    #: ``(fitted MW / true MW - 1) * 100`` for each standard.
+    residual_pct: tuple[float, ...]
+    t_min: float
+    t_max: float
+    #: True when log10(MW) strictly decreases across ``[t_min, t_max]``
+    #: (larger molecules elute first), so MW <-> time is one-to-one.
+    monotonic: bool
+
+    def log_mw(self, t: np.ndarray | float) -> np.ndarray | float:
+        return np.polyval(self.coefficients, t)
+
+    def __call__(self, t: np.ndarray | float) -> np.ndarray | float:
+        return 10.0 ** self.log_mw(t)
+
+    def extrapolated(self, t: np.ndarray | float) -> np.ndarray | bool:
+        """True where *t* lies outside the retention-time range of the standards."""
+        t = np.asarray(t, dtype=float)
+        out = (t < self.t_min) | (t > self.t_max)
+        return bool(out) if out.ndim == 0 else out
+
+
+def fit_mw_calibration(
+    times: list[float] | np.ndarray,
+    mw_kda: list[float] | np.ndarray,
+    degree: int = 1,
+) -> MWCalibration:
+    """Least-squares fit of ``log10(MW)`` against retention time.
+
+    Parameters
+    ----------
+    times : retention times (min) of the assigned standard peaks.
+    mw_kda : molecular weights of those standards (kDa).
+    degree : 1 (linear, default), 2 or 3.
+
+    Raises
+    ------
+    ValueError
+        If there are fewer than ``degree + 1`` standards with distinct times,
+        or a MW is not positive.
+    """
+    if degree not in (1, 2, 3):
+        raise ValueError("degree must be 1, 2 or 3")
+    t = np.asarray(times, dtype=float)
+    m = np.asarray(mw_kda, dtype=float)
+    if t.shape != m.shape or t.ndim != 1:
+        raise ValueError("times and mw_kda must be 1-D and the same length")
+    if np.any(~np.isfinite(t)) or np.any(~np.isfinite(m)) or np.any(m <= 0):
+        raise ValueError("times must be finite and MWs positive")
+    if len(np.unique(t)) < degree + 1:
+        raise ValueError(f"a degree-{degree} fit needs at least {degree + 1} standards at distinct times")
+    y = np.log10(m)
+    coef = np.polyfit(t, y, degree)
+    fit = np.polyval(coef, t)
+    ss_res = float(np.sum((y - fit) ** 2))
+    ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else float("nan")
+    resid = (10.0 ** fit / m - 1.0) * 100.0
+    t_min, t_max = float(t.min()), float(t.max())
+    # derivative must be negative everywhere on the range (checked at the
+    # end points and at the derivative's own roots inside the range)
+    d = np.polyder(coef)
+    pts = [t_min, t_max]
+    if len(d) > 1:
+        pts += [float(r.real) for r in np.roots(d) if abs(r.imag) < 1e-12 and t_min < r.real < t_max]
+    monotonic = all(np.polyval(d, p) < 0 for p in [t_min, t_max]) and all(
+        np.polyval(d, (a + b) / 2) < 0 for a, b in zip(sorted(pts)[:-1], sorted(pts)[1:])
+    )
+    return MWCalibration(
+        degree=degree, coefficients=tuple(float(c) for c in coef),
+        times=tuple(float(v) for v in t), mw_kda=tuple(float(v) for v in m),
+        r2=r2, residual_pct=tuple(float(v) for v in resid),
+        t_min=t_min, t_max=t_max, monotonic=bool(monotonic),
+    )
+
+
+# ======================================================================
 # Abstract base
 # ======================================================================
 

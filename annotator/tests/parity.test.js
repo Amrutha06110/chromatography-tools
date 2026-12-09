@@ -140,3 +140,28 @@ test("areas agree with numpy bit-for-bit on the reference files (pairwise sum)",
   // Not an invariant (1e-9 is), but a regression signal for the summation port.
   assert.ok(exact / total > 0.5, exact + "/" + total + " bit-identical areas");
 });
+
+// MW calibration: core.py fit_mw_calibration (numpy.polyfit) vs core.js fitCalibration.
+for (const c of golden.calibration || []) {
+  test("calibration " + c.id, function () {
+    const e = c.expected;
+    if (e.error) {
+      assert.throws(function () { core.fitCalibration(c.times, c.mw_kda, c.degree); }, function (err) { return err.message === e.error; });
+      return;
+    }
+    const cal = core.fitCalibration(c.times, c.mw_kda, c.degree);
+    assert.equal(cal.monotonic, e.monotonic);
+    assert.equal(cal.tMin, e.t_min);
+    assert.equal(cal.tMax, e.t_max);
+    const close = function (a, b, tol, what) { assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), what + ": " + a + " vs " + b); };
+    close(cal.r2, e.r2, 1e-9, "r2");
+    e.residual_pct.forEach(function (r, i) { close(cal.residualPct[i], r, 1e-9, "residual " + i); });
+    e.grid.forEach(function (tt, i) {
+      close(cal.logMW(tt), e.log_mw[i], 1e-10, "logMW(" + tt + ")");
+      const mw = cal.mw(tt), ref = Math.pow(10, e.log_mw[i]);
+      assert.ok(Math.abs(mw - ref) <= 1e-9 * ref, "MW(" + tt + ") " + mw + " vs " + ref);
+    });
+    if (c.degree === 1) e.coefficients.forEach(function (k, i) { close(cal.coefficients[i], k, 1e-9, "coef " + i); });
+    else e.coefficients.forEach(function (k, i) { close(cal.coefficients[i], k, 1e-6, "coef " + i); });
+  });
+}

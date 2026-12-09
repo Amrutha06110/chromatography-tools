@@ -114,6 +114,8 @@
       rt: pk.time, area_pct: pk.areaPct, area: pk.area, height: pk.height,
       start: pk.startTime, end: pk.endTime, name: pk.name || "", trace: pk.traceLabel || "",
       id: pk.id, baseline: pk.baselineMethod || "none", n: pk.number,
+      // MW calibration (null -> empty when not calibrated)
+      mw: pk.mw == null ? null : pk.mw, mw_flag: pk.mw != null && pk.mwExtrapolated ? "*" : "", std: pk.standard || "",
     };
   }
 
