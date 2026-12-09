@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "annotator",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "/Users/andrew.grassetti/Documents/GitRepos/chromatography-tools/annotator/tools/serve.mjs",
+        "8765"
+      ],
+      "port": 8765
+    }
+  ]
+}

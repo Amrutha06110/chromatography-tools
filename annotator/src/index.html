@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chromatogram Annotator</title>
+<meta name="claude:search" content="An HPLC chromatogram annotation tool: load time/intensity CSV files or a DAD1A folder, tune Savitzky-Golay peak detection, drag integration bounds with live area percentages, label and annotate peaks, and export publication figures as PNG, TIFF, SVG or PDF at journal column widths. A white figure sheet sits on a grey workbench with control panels on the left and a peak table below, like a lab data-analysis program.">
+<style>
+/*INLINE:app.css*/
+</style>
+</head>
+<body>
+<div id="app">
+  <header class="bar">
+    <h1>Chromatogram Annotator</h1>
+    <div class="grp">
+      <label class="btn" for="in-files" title="Open CSV files">Open files</label>
+      <input id="in-files" type="file" accept=".csv,.CSV,.txt,.tsv" multiple hidden>
+      <label class="btn" for="in-folder" title="Open a folder and load its *DAD1A*.csv files">Open folder</label>
+      <input id="in-folder" type="file" webkitdirectory multiple hidden>
+      <label class="btn" for="in-session" title="Load a saved session (.json)">Load session</label>
+      <input id="in-session" type="file" accept=".json,application/json" hidden>
+      <button class="btn" id="btn-save-session" type="button" title="Save session as JSON">Save session</button>
+    </div>
+    <div class="grp">
+      <button class="btn icon" id="btn-undo" type="button" title="Undo (Ctrl/Cmd+Z)" disabled>Undo</button>
+      <button class="btn icon" id="btn-redo" type="button" title="Redo (Shift+Ctrl/Cmd+Z)" disabled>Redo</button>
+    </div>
+    <button class="btn primary" id="btn-export" type="button">Export figure</button>
+  </header>
+
+  <aside class="rail" id="rail">
+    <details open id="sec-files"><summary>Files</summary>
+      <div id="file-list" class="files"></div>
+      <p class="hint" id="drop-hint">Drop CSV files or an experiment folder anywhere. Folders load their <code>*DAD1A*.csv</code> files and take the AB number from the folder names.</p>
+    </details>
+
+    <details open><summary>Detection</summary>
+      <div class="row"><label for="technique">Technique</label><select id="technique"><option value="HPLC">HPLC</option><option value="GC">GC</option><option value="SEC/GPC">SEC/GPC</option><option value="IC">Ion chromatography</option></select></div>
+      <div class="row"><label for="det-height">Min height<br><small>% of max</small></label><span class="pair"><input id="det-height-r" type="range" min="0" max="50" step="0.5"><input id="det-height" type="number" min="0" max="100" step="0.5"><i>%</i></span></div>
+      <div class="row"><label for="det-prom">Prominence<br><small>% of max</small></label><span class="pair"><input id="det-prom-r" type="range" min="0" max="20" step="0.1"><input id="det-prom" type="number" min="0" max="100" step="0.1"><i>%</i></span></div>
+      <div class="row"><label for="det-dist">Min distance</label><span class="pair"><input id="det-dist" type="number" min="1" step="1" placeholder="auto"><i>points</i></span></div>
+      <div class="row"><label for="det-smooth">Smoothing</label><span class="pair"><input id="det-smooth" type="checkbox"><span class="sub">Savitzky–Golay</span></span></div>
+      <div class="row"><label for="det-window">Window</label><span class="pair"><input id="det-window" type="number" min="3" step="2"><label for="det-poly" class="sub">order</label><input id="det-poly" type="number" min="0" max="10" step="1"></span></div>
+      <div class="row"><label for="det-on">Detect on</label><select id="det-on"><option value="smoothed">Smoothed trace</option><option value="raw">Raw trace</option></select></div>
+      <p class="hint">Areas always integrate the raw trace.</p>
+    </details>
+
+    <details open><summary>Integration</summary>
+      <div class="row"><label for="int-baseline">Baseline</label><select id="int-baseline"><option value="none">None (from y = 0)</option><option value="drop">Drop to lower bound</option><option value="linear">Linear between bounds</option><option value="manual">Manual points</option></select></div>
+      <p class="hint">Default for all peaks; set a peak's own baseline in the table. Manual points: select a peak and use the table's points field (time,value; …).</p>
+      <div class="row"><label for="view-link">Link traces</label><span class="pair"><input id="view-link" type="checkbox"><span class="sub">bound edits apply to the nearest peak in every trace</span></span></div>
+    </details>
+
+    <details open><summary>Labels</summary>
+      <div class="row"><label for="lab-show">Show</label><input id="lab-show" type="checkbox"></div>
+      <div class="row"><label for="lab-template">Template</label><input id="lab-template" type="text" spellcheck="false"></div>
+      <p class="hint">Fields: <code>{rt:.2f}</code> <code>{area_pct:.1f}</code> <code>{area:.3g}</code> <code>{height:.3f}</code> <code>{name}</code> <code>{trace}</code> <code>{n}</code>; <code>\n</code> = new line.</p>
+      <div class="row"><label for="lab-size">Size</label><span class="pair"><input id="lab-size" type="number" min="4" max="24" step="0.5" placeholder="= font"><i>pt</i></span></div>
+      <div class="row"><label for="lab-leader">Leader lines</label><select id="lab-leader"><option value="auto">When moved</option><option value="always">Always</option><option value="never">Never</option></select></div>
+    </details>
+
+    <details><summary>View and axes</summary>
+      <div class="row"><label for="view-norm">Normalise</label><select id="view-norm"><option value="raw">Raw</option><option value="max">% of trace max</option><option value="peak">% of reference peak</option></select></div>
+      <div class="row"><label></label><button class="btn small" id="btn-refpeak" type="button">Use selected peak as reference</button></div>
+      <div class="row"><label for="view-offset">Offset<br><small>% of max</small></label><span class="pair"><input id="view-offset-r" type="range" min="0" max="100" step="1"><input id="view-offset" type="number" min="0" max="500" step="1"><i>%</i></span></div>
+      <div class="row"><label for="view-regions">Shade areas</label><input id="view-regions" type="checkbox"></div>
+      <div class="row"><label for="view-bounds">Bound lines</label><span class="pair"><input id="view-bounds" type="checkbox"><span class="sub">in export</span></span></div>
+      <div class="row"><label for="ax-xmin">x range</label><span class="pair"><input id="ax-xmin" type="number" step="any" placeholder="auto"><input id="ax-xmax" type="number" step="any" placeholder="auto"></span></div>
+      <div class="row"><label for="ax-ymin">y range</label><span class="pair"><input id="ax-ymin" type="number" step="any" placeholder="auto"><input id="ax-ymax" type="number" step="any" placeholder="auto"></span></div>
+      <div class="row"><label for="ax-xstep">Tick step</label><span class="pair"><input id="ax-xstep" type="number" step="any" min="0" placeholder="x auto"><input id="ax-ystep" type="number" step="any" min="0" placeholder="y auto"></span></div>
+      <div class="row"><label for="ax-xlabel">x title</label><input id="ax-xlabel" type="text" placeholder="technique default"></div>
+      <div class="row"><label for="ax-ylabel">y title</label><input id="ax-ylabel" type="text" placeholder="technique default"></div>
+      <div class="row"><label for="ax-log">Log y</label><input id="ax-log" type="checkbox"></div>
+      <div class="row"><label for="ax-grid">Grid</label><input id="ax-grid" type="checkbox"></div>
+      <div class="row"><label for="ax-box">Frame</label><input id="ax-box" type="checkbox"></div>
+      <div class="row"><label for="ax-legend">Legend</label><select id="ax-legend"><option value="top-right">Top right</option><option value="top-left">Top left</option><option value="right">Outside right</option><option value="none">None</option></select></div>
+    </details>
+
+    <details><summary>Style</summary>
+      <div class="row"><label for="st-palette">Colours</label><select id="st-palette"></select></div>
+      <div class="row"><label for="st-font">Font</label><select id="st-font"><option value="sans">Helvetica / Arial</option><option value="serif">Times</option></select></div>
+      <div class="row"><label for="st-size">Font size</label><span class="pair"><input id="st-size" type="number" min="4" max="24" step="0.5"><i>pt</i></span></div>
+      <div class="row"><label for="st-lw">Trace width</label><span class="pair"><input id="st-lw" type="number" min="0.1" max="5" step="0.05"><i>pt</i></span></div>
+      <div class="row"><label for="st-aw">Axis width</label><span class="pair"><input id="st-aw" type="number" min="0.1" max="5" step="0.05"><i>pt</i></span></div>
+      <div class="row"><label for="st-grey">Print preview</label><span class="pair"><input id="st-grey" type="checkbox"><span class="sub">greyscale (screen only)</span></span></div>
+    </details>
+
+    <details id="sec-ann"><summary>Annotations</summary>
+      <div class="tools-ann">
+        <button class="btn small" data-tool="text" type="button" title="Text (T)">Text</button>
+        <button class="btn small" data-tool="arrow" type="button" title="Arrow (A): drag">Arrow</button>
+        <button class="btn small" data-tool="bracket" type="button" title="Bracket (K): drag">Bracket</button>
+        <button class="btn small" data-tool="vline" type="button" title="Reference line (L)">Line</button>
+        <button class="btn small" data-tool="region" type="button" title="Shaded region (G): drag">Region</button>
+      </div>
+      <div id="ann-list" class="ann-list"></div>
+      <div id="ann-edit" class="ann-edit" hidden>
+        <div class="row"><label for="ann-text">Text</label><input id="ann-text" type="text"></div>
+        <div class="row"><label for="ann-color">Colour</label><input id="ann-color" type="color"></div>
+        <div class="row"><label for="ann-size">Size</label><span class="pair"><input id="ann-size" type="number" min="4" max="36" step="0.5" placeholder="= font"><i>pt</i></span></div>
+        <div class="row"><label></label><button class="btn small danger" id="ann-del" type="button">Delete annotation</button></div>
+      </div>
+    </details>
+  </aside>
+
+  <main class="work">
+    <div class="toolbar">
+      <div class="seg" role="radiogroup" aria-label="Layout">
+        <button type="button" data-mode="overlay" role="radio">Overlay</button>
+        <button type="button" data-mode="stacked" role="radio">Stacked</button>
+      </div>
+      <div class="seg" role="radiogroup" aria-label="Tool">
+        <button type="button" data-tool="select" role="radio" title="Select, drag bounds and labels, pan (V)">Select</button>
+        <button type="button" data-tool="bound" role="radio" title="Click left or right of a peak to set its bound (B)">Set bound</button>
+        <button type="button" data-tool="addpeak" role="radio" title="Click a peak to add it manually (P); double-click works in Select too">Add peak</button>
+      </div>
+      <button class="btn small" id="btn-zoom-reset" type="button" title="Reset zoom (0)">Reset zoom</button>
+      <span class="readout" id="readout" aria-live="off"></span>
+    </div>
+    <div class="stage" id="stage">
+      <div class="sheet" id="sheet"><div id="fig"></div><svg id="overlay" aria-hidden="true"></svg></div>
+      <div class="drop" id="drop" hidden>Drop CSV files or a folder</div>
+    </div>
+    <div class="hintbar" id="hintbar">Drag a bound handle to re-integrate · drag a label to move it · double-click a peak to add it · wheel zooms time (shift: intensity) · drag to pan · shift-drag to zoom a box</div>
+    <section class="lower">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="peaks" aria-selected="true">Peaks <span id="peak-count"></span></button>
+        <button type="button" role="tab" data-tab="notices">Notices <span id="notice-count"></span></button>
+        <button type="button" class="btn small right" id="btn-csv" title="Peak table as CSV (same numbers as the figure)">Summary CSV</button>
+      </div>
+      <div class="tabpane" id="pane-peaks"><div class="scroll"><table class="peaks" id="peak-table">
+        <thead><tr><th>Trace</th><th class="num">#</th><th>Name</th><th class="num">RT (min)</th><th class="num">Start</th><th class="num">End</th><th class="num">Height</th><th class="num">Area</th><th class="num">Area %</th><th>Baseline</th><th>Label override</th><th></th></tr></thead>
+        <tbody></tbody></table></div></div>
+      <div class="tabpane" id="pane-notices" hidden><ul class="notices" id="notice-list"></ul></div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="export-modal" hidden role="dialog" aria-modal="true" aria-labelledby="exp-title">
+  <div class="dialog">
+    <div class="dhead"><h2 id="exp-title">Export figure</h2><button class="btn small" id="exp-close" type="button">Close</button></div>
+    <div class="dbody">
+      <div class="dctl">
+        <div class="row"><label>Format</label><div class="seg" id="exp-format"><button type="button" data-fmt="png">PNG</button><button type="button" data-fmt="tiff">TIFF</button><button type="button" data-fmt="svg">SVG</button><button type="button" data-fmt="pdf">PDF</button></div></div>
+        <div class="row"><label for="exp-preset">Width</label><select id="exp-preset"></select></div>
+        <div class="row"><label for="exp-w">Size</label><span class="pair"><input id="exp-w" type="number" min="10" step="0.5"><span class="sub">×</span><input id="exp-h" type="number" min="10" step="0.5"><select id="exp-unit"><option value="mm">mm</option><option value="in">in</option></select></span></div>
+        <div class="row raster-only"><label for="exp-dpi">Resolution</label><span class="pair"><select id="exp-dpi-sel"><option>300</option><option>600</option><option>1200</option><option value="custom">Custom</option></select><input id="exp-dpi" type="number" min="72" max="2400" step="1"><i>DPI</i></span></div>
+        <div class="row"><label for="exp-bg">Background</label><select id="exp-bg"><option value="white">White</option><option value="transparent">Transparent</option></select></div>
+        <div class="row tiff-only"><label for="exp-tiffc">TIFF</label><select id="exp-tiffc"><option value="packbits">PackBits (lossless)</option><option value="none">Uncompressed</option></select></div>
+        <div class="row"><label for="exp-font">Font</label><span class="pair"><select id="exp-font"><option value="sans">Helvetica / Arial</option><option value="serif">Times</option></select><input id="exp-size" type="number" min="4" max="24" step="0.5"><i>pt</i></span></div>
+        <div class="row"><label for="exp-lw">Lines</label><span class="pair"><input id="exp-lw" type="number" min="0.1" max="5" step="0.05"><span class="sub">trace</span><input id="exp-aw" type="number" min="0.1" max="5" step="0.05"><span class="sub">axes, pt</span></span></div>
+        <div class="row"><label for="exp-name">File name</label><input id="exp-name" type="text" spellcheck="false"></div>
+        <div class="row"><label for="exp-embed">Session</label><span class="pair"><input id="exp-embed" type="checkbox"><span class="sub">embed data in saved sessions</span></span></div>
+        <p class="pxinfo" id="exp-info"></p>
+        <div class="row"><label></label><span class="pair"><button class="btn primary" id="exp-go" type="button">Export</button><button class="btn" id="exp-copy" type="button" title="Copy the SVG markup">Copy SVG</button><button class="btn" id="exp-wide" type="button" title="One row per file, like the Streamlit app">Wide CSV</button></span></div>
+        <p class="hint" id="exp-status" role="status"></p>
+      </div>
+      <div class="dprev"><div class="prevbox" id="exp-preview"></div><p class="hint">Preview of the exact export crop, drawn at the export size. Exports use every data point.</p></div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script type="text/plain" id="example-1" data-name="TestFile.CSV" data-path="examples/TestFile.CSV">/*INLINE_TEXT:../../tests/TestFile.CSV*/</script>
+<script type="text/plain" id="example-2" data-name="TestFile2.CSV" data-path="examples/TestFile2.CSV">/*INLINE_TEXT:../../tests/TestFile2.CSV*/</script>
+<script>
+/*INLINE:sgtable.js*/
+/*INLINE:core.js*/
+/*INLINE:io.js*/
+/*INLINE:format.js*/
+/*INLINE:fonts.js*/
+/*INLINE:model.js*/
+/*INLINE:scene.js*/
+/*INLINE:svg.js*/
+/*INLINE:pdf.js*/
+/*INLINE:raster.js*/
+</script>
+<script>
+/*INLINE:app.js*/
+</script>
+</body>
+</html>
