@@ -41,6 +41,45 @@ class Peak:
     end: int
     area: float | None = None
     rel_area_pct: float | None = None
+    #: Integration baseline: ``"none"`` (from y = 0, the default),
+    #: ``"drop"``, ``"linear"`` or ``"manual"``.  See :func:`peak_baseline`.
+    baseline: str = "none"
+    #: ``[(time, value), ...]`` for ``baseline="manual"``.
+    baseline_points: list[tuple[float, float]] | None = None
+
+
+PEAK_BASELINES = ("none", "drop", "linear", "manual")
+
+
+def peak_baseline(
+    x: np.ndarray,
+    y: np.ndarray,
+    start: int,
+    end: int,
+    method: str = "none",
+    points: list[tuple[float, float]] | None = None,
+) -> np.ndarray | None:
+    """Baseline values for samples ``start..end`` (inclusive).
+
+    * ``"none"``: no baseline (area from y = 0); returns ``None``.
+    * ``"drop"``: horizontal line at ``min(y[start], y[end])``.
+    * ``"linear"``: straight line between the two bound points.
+    * ``"manual"``: piecewise-linear through *points* (``np.interp``,
+      constant beyond the end points); falls back to ``"linear"`` when
+      no points are given.
+    """
+    if method in (None, "none"):
+        return None
+    xx = x[start : end + 1]
+    if method == "drop":
+        return np.full(len(xx), min(y[start], y[end]), dtype=float)
+    if method == "linear" or (method == "manual" and not points):
+        xs, xe, ys, ye = x[start], x[end], y[start], y[end]
+        return ys + (ye - ys) * (xx - xs) / (xe - xs)
+    if method == "manual":
+        pts = sorted(points)  # type: ignore[arg-type]
+        return np.interp(xx, [p[0] for p in pts], [p[1] for p in pts])
+    raise ValueError(f"Unknown baseline method: {method!r}")
 
 
 # ======================================================================
@@ -387,6 +426,9 @@ class BaseChromatogram(ABC):
     def integrate_peaks(self) -> "BaseChromatogram":
         """Compute trapezoidal areas and relative percentages for detected peaks.
 
+        Each peak is integrated on the raw intensity, minus its baseline
+        (``Peak.baseline``; ``"none"`` integrates from y = 0).
+
         Raises
         ------
         RuntimeError
@@ -406,6 +448,11 @@ class BaseChromatogram(ABC):
             if len(xx) < 2 or np.any(np.isnan(xx)) or np.any(np.isnan(yy)):
                 pk.area = None
                 continue
+            base = peak_baseline(
+                self.time, self.intensity, s, e, pk.baseline, pk.baseline_points,
+            )
+            if base is not None:
+                yy = yy - base
             pk.area = float(_trapezoid(yy, xx))
 
         self.peaks = [p for p in self.peaks if p.area is not None and p.area > 0]

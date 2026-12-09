@@ -6,8 +6,10 @@ from chromatography.core import (
     GCChromatogram,
     HPLCChromatogram,
     IonChromatogram,
+    PEAK_BASELINES,
     Peak,
     SECChromatogram,
+    peak_baseline,
 )
 
 __all__ = [
@@ -16,6 +18,8 @@ __all__ = [
     "GCChromatogram",
     "HPLCChromatogram",
     "IonChromatogram",
+    "PEAK_BASELINES",
     "Peak",
+    "peak_baseline",
     "SECChromatogram",
 ]
