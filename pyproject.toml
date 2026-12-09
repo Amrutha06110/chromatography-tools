@@ -20,6 +20,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
+    "pypdf>=4.0",   # annotator export QA
+    "pillow>=10.0", # annotator export QA
 ]
 
 [tool.setuptools.packages.find]
@@ -27,4 +29,4 @@ include = ["chromatography*"]
 exclude = ["tests"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "annotator/tests"]
