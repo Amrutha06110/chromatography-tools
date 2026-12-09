@@ -12066,7 +12066,8 @@ table.cal{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed;
 
       // peak labels with collision avoidance (auto) or user offsets
       if (doc.labels.show) {
-        const lab = [];
+        const lab = [];     // leader lines (drawn first)
+        const labTop = [];  // halos and label text (drawn over every leader)
         const all = [];
         group.forEach(function (R) {
           const t = R.dataset.time, y = R.dataset.intensity, tf = T[R.id];
@@ -12078,9 +12079,9 @@ table.cal{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed;
             all.push({ R: R, pk: pk, lines: lines, ax: ax, ay: ay, box: textBox(lines, lfs, face) });
           }
         });
-        all.sort(function (a, b) { return a.ax - b.ax; });
-        const placed = placedBoxes.slice();
-        const leaders = [];
+        // tallest apex first: it gets the spot right above itself, and smaller
+        // peaks underneath (often in another trace) move aside
+        all.sort(function (a, b) { return a.ay - b.ay || a.ax - b.ax; });
         // Upper envelope of every curve in this panel (min y in pt per 0.5 pt
         // column) so auto-placed labels sit above all data, not just their own.
         const EC = 0.5, ncol = Math.ceil(PW / EC) + 1;
@@ -12101,82 +12102,146 @@ table.cal{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed;
           for (let k = Math.max(0, Math.floor((x0 - left) / EC)); k <= Math.min(ncol - 1, Math.ceil((x1 - left) / EC)); k++) if (env[k] < m) m = env[k];
           return m;
         };
-        for (let li = 0; li < all.length; li++) {
-          const L = all[li];
-          const off = L.pk.record && L.pk.record.label_offset;
-          const bw = L.box.w, bh = L.box.h;
-          const defX = L.ax - bw / 2, defY = L.ay - 3 - bh;
-          let bx, by, user = false;
-          if (off) { bx = L.ax + off[0] - bw / 2; by = L.ay + off[1] - bh; user = true; }
-          else {
-            // Candidate search: for a set of horizontal shifts, stack the box
-            // just above the curves and any placed box, then score. A leader
-            // may not pass through another label and a box may not sit on
-            // another label's leader; crossing leaders cost extra.
-            let best = null;
-            const shifts = [0];
-            for (let k = 1; k <= 8; k++) shifts.push(k * 0.35 * bw, -k * 0.35 * bw);
-            // beside the apex: box edge just left / right of the anchor column
-            shifts.push(L.ax - 1 - bw - defX, L.ax + 1 - defX);
-            for (const dx of shifts) {
-              const cx0 = Math.min(Math.max(defX + dx, 1), W - bw - 1);
-              if (L.ax < cx0 - bw * 0.6 || L.ax > cx0 + bw * 1.6) continue;
-              let cy0 = Math.min(defY, curveTop(cx0, cx0 + bw) - 2 - bh);
-              let ok = false;
-              for (let guard = 0; guard < 60 && cy0 >= 1; guard++) {
-                const box = { x: cx0, y: cy0, w: bw, h: bh };
-                const hit = placed.find(function (p) { return overlaps(box, p, 1); }) ||
-                  leaders.find(function (sg) { return segHitsBox(sg, box, 0.6); });
-                if (!hit) { ok = true; break; }
-                const hy = hit.w !== undefined ? hit.y : Math.min(hit[1], hit[3]);
-                cy0 = Math.min(hy - bh - 1.5, cy0 - 1);
-              }
-              if (!ok) continue;
-              const box = { x: cx0, y: cy0, w: bw, h: bh };
-              const sg = leaderSeg(box, L.ax, L.ay);
-              if (Math.hypot(cx0 - defX, cy0 - defY) > 4 && placed.some(function (p) { return segHitsBox(sg, p, 0.4); })) continue;
-              let score = Math.abs(cy0 - defY) + 1.6 * Math.abs(cx0 - defX);
-              for (const o of leaders) if (segCross(sg, o)) score += 40;
-              // keep not-yet-placed peaks' apex columns free for their own leaders
-              for (let oi = li + 1; oi < all.length; oi++) { const o = all[oi]; if (o.ax > cx0 - 0.5 && o.ax < cx0 + bw + 0.5 && cy0 < o.ay) score += 50; }
-              // a leader that dips below the data envelope crosses a curve
-              for (let k = 1; k < 20; k++) {
-                const f = k / 20, qx = sg[0] + (sg[2] - sg[0]) * f, qy = sg[1] + (sg[3] - sg[1]) * f;
-                if (Math.hypot(qx - L.ax, qy - L.ay) < 3) break;
-                if (qy > curveTop(qx - 0.25, qx + 0.25) + 0.5) { score += 60; break; }
-              }
-              if (!best || score < best.s) best = { s: score, x: cx0, y: cy0 };
-            }
-            if (best) { bx = best.x; by = best.y; }
-            else {
-              // no room above: slide sideways at the top
-              bx = Math.min(Math.max(defX, 1), W - bw - 1);
-              by = Math.max(1, py);
-              for (let k = 1; k < 40; k++) {
-                const box = { x: bx, y: by, w: bw, h: bh };
-                if (!placed.some(function (p) { return overlaps(box, p, 1); })) break;
-                bx = defX + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (bw * 0.5 + 2);
-              }
+        const leaderFor = function (L, box) {
+          const moved = Math.hypot(box.x - (L.ax - L.box.w / 2), box.y - (L.ay - 3 - L.box.h)) > 4;
+          return doc.labels.leader === "always" || (doc.labels.leader !== "never" && moved);
+        };
+        // Auto placement. Candidates: horizontal shifts (and positions beside
+        // the apex) at heights above the curves, always inside the plot. Each
+        // is scored: distance moved, plus penalties for overlapping a label
+        // (very high), a leader through a label or a label on a leader
+        // (high), a leader crossing a leader or a curve or grazing another
+        // apex, and covering another peak's apex.
+        const hard = placedBoxes.map(function (b) { return Object.assign({ hard: true }, b); });
+        const xLo = left + 1, yMin = py + 1;
+        const defBox = function (L) { return { x: L.ax - L.box.w / 2, y: L.ay - 3 - L.box.h }; };
+        // others: [{ L, box, sg }] already placed; avoid: apices not to cover
+        // cap: stop adding once the score reaches it (the candidate is beaten)
+        const scoreAt = function (L, cx0, cy0, others, avoid, cap) {
+          if (cap === undefined) cap = Infinity;
+          const bw = L.box.w, bh = L.box.h, d = defBox(L);
+          const box = { x: cx0, y: cy0, w: bw, h: bh };
+          const sg = leaderSeg(box, L.ax, L.ay);
+          const moved = Math.hypot(cx0 - d.x, cy0 - d.y) > 4;
+          let score = Math.abs(cy0 - d.y) + 1.6 * Math.abs(cx0 - d.x);
+          if (score >= cap) return score;
+          for (const p of hard) if (overlaps(box, p, 1)) score += 1e6;
+          if (score >= cap) return score;
+          for (const o of others) {
+            if (overlaps(box, o.box, 1)) score += 2000;
+            if (o.sg) { if (segHitsBox(o.sg, box, 0.6)) score += 400; if (moved && segCross(sg, o.sg)) score += 120; }
+            if (moved && segHitsBox(sg, o.box, 0.4)) score += 400;
+          }
+          if (score >= cap) return score;
+          if (moved) for (const p of hard) if (segHitsBox(sg, p, 0.4)) score += 400;
+          for (const o of avoid) {
+            // above another apex: worst over a taller one, whose own label
+            // belongs there
+            if (o.ax > cx0 - 0.5 && o.ax < cx0 + bw + 0.5 && cy0 < o.ay) score += o.ay < L.ay - 1 ? 300 : 50;
+            // a leader grazing another apex reads as pointing at it
+            if (moved && segHitsBox(sg, { x: o.ax, y: o.ay, w: 0, h: 0 }, 2.5)) score += 150;
+          }
+          if (moved && score < cap) {
+            for (let k = 1; k < 20; k++) {
+              const f = k / 20, qx = sg[0] + (sg[2] - sg[0]) * f, qy = sg[1] + (sg[3] - sg[1]) * f;
+              if (Math.hypot(qx - L.ax, qy - L.ay) < 3) break;
+              if (qy > curveTop(qx - 0.25, qx + 0.25) + 0.5) { score += 120; break; }
             }
           }
-          const box = { x: bx, y: by, w: bw, h: bh };
-          placed.push(box);
-          const moved = Math.hypot(bx - defX, by - defY) > 4;
-          const leader = doc.labels.leader === "always" || (doc.labels.leader !== "never" && moved);
+          return score;
+        };
+        const bestSpot = function (L, others, avoid) {
+          const bw = L.box.w, bh = L.box.h, d = defBox(L);
+          const xHi = Math.max(xLo, left + PW - bw - 1), yMax = Math.max(yMin, py + PH - bh - 1);
+          let best = null;
+          const boxes = hard.concat(others.map(function (o) { return o.box; }));
+          const consider = function (cx0, cy0) {
+            cy0 = Math.min(Math.max(cy0, yMin), yMax);
+            const sc = scoreAt(L, cx0, cy0, others, avoid, best ? best.s : Infinity);
+            if (!best || sc < best.s) best = { s: sc, x: cx0, y: cy0 };
+          };
+          // [dx, lowest allowed box top]: above the apex for the centred and
+          // shifted positions; beside it, with growing gaps (a narrow peak's
+          // flank falls away quickly), down to just below the apex
+          const shifts = [[0, d.y]];
+          for (let k = 1; k <= 10; k++) shifts.push([k * 0.35 * bw, d.y], [-k * 0.35 * bw, d.y]);
+          for (const gp of [1, 4, 8, 14]) shifts.push([L.ax - gp - bw - d.x, L.ay + bh * 0.5], [L.ax + gp - d.x, L.ay + bh * 0.5]);
+          for (const sh of shifts) {
+            const cx0 = Math.min(Math.max(d.x + sh[0], xLo), xHi);
+            if (L.ax < cx0 - bw * 0.6 || L.ax > cx0 + bw * 1.6) continue;
+            // every height from just above the curves (or the apex) up to the
+            // top of the plot, plus heights flush above and below each box
+            const yLim = Math.min(sh[1], curveTop(cx0, cx0 + bw) - 2 - bh);
+            if (yLim < yMin) { consider(cx0, yMin); continue; }
+            const step = Math.max(bh * 0.5, (yLim - yMin) / 40);
+            for (let cy0 = yLim; cy0 >= yMin - 1e-9; cy0 -= step) consider(cx0, cy0);
+            consider(cx0, yMin);
+            for (const p of boxes) {
+              if (p.x > cx0 + bw + 1 || p.x + p.w < cx0 - 1) continue;
+              for (const cy0 of [p.y + p.h + 1.5, p.y - bh - 1.5]) if (cy0 >= yMin && cy0 <= yLim) consider(cx0, cy0);
+            }
+          }
+          return best;
+        };
+        const entry = function (L, box, user) { return { L: L, box: box, user: user, sg: leaderFor(L, box) ? leaderSeg(box, L.ax, L.ay) : null }; };
+        const userBox = function (L) {
+          const off = L.pk.record && L.pk.record.label_offset;
+          return off ? { x: L.ax + off[0] - L.box.w / 2, y: L.ay + off[1] - L.box.h, w: L.box.w, h: L.box.h } : null;
+        };
+        // greedy in the given order, then passes that re-place each label
+        // with all the others fixed; returns the entries and their total score
+        const layoutFor = function (order) {
+          const done = [];
+          order.forEach(function (L, li) {
+            const ub = userBox(L);
+            if (ub) { done.push(entry(L, ub, true)); return; }
+            const b = bestSpot(L, done, order.slice(li + 1));
+            done.push(entry(L, { x: b.x, y: b.y, w: L.box.w, h: L.box.h }, false));
+          });
+          const rest = function (i) { return done.filter(function (_, j) { return j !== i; }); };
+          const restL = function (i) { return rest(i).map(function (o) { return o.L; }); };
+          for (let pass = 0; pass < (order.length > 12 ? 1 : 3); pass++) {
+            let changed = false;
+            for (let i = 0; i < done.length; i++) {
+              if (done[i].user) continue;
+              const L = done[i].L, cur = scoreAt(L, done[i].box.x, done[i].box.y, rest(i), restL(i));
+              const b = bestSpot(L, rest(i), restL(i));
+              if (b.s < cur - 0.5) { done[i] = entry(L, { x: b.x, y: b.y, w: L.box.w, h: L.box.h }, false); changed = true; }
+            }
+            if (!changed) break;
+          }
+          let cost = 0;
+          done.forEach(function (o, i) { if (!o.user) cost += scoreAt(o.L, o.box.x, o.box.y, rest(i), restL(i)); });
+          return { cost: cost, pos: new Map(done.map(function (o) { return [o.L, o]; })) };
+        };
+        // greedy order matters in crowded figures: keep the cheapest of
+        // tallest-first, left-to-right and right-to-left
+        let lay = null;
+        const byX = all.slice().sort(function (a, b) { return a.ax - b.ax || a.ay - b.ay; });
+        const orders = all.length < 2 || all.length > 12 ? [all] : [all, byX, byX.slice().reverse()];
+        for (const order of orders) {
+          const r = layoutFor(order);
+          if (!lay || r.cost < lay.cost - 1e-9) lay = r;
+        }
+        for (const L of all) {
+          const box = lay.pos.get(L).box, user = lay.pos.get(L).user;
+          const bx = box.x, by = box.y, bw = box.w, bh = box.h;
+          const leader = leaderFor(L, box);
           const multi = traces.length > 1 && !stacked;
           const fill = multi ? (L.R.color === "#fde725" ? "#8a7d00" : L.R.color) : INK;
           if (leader) {
             const sg = leaderSeg(box, L.ax, L.ay);
-            leaders.push(sg);
             const sel = opts.selection && opts.selection.peakId === L.pk.id;
             lab.push({ type: "path", pts: sg.map(r3), stroke: sel && display ? "#c2410c" : "#7a7a7a", strokeWidth: 0.5 });
           }
+          // halo in the figure background so no line ever runs over label text
+          if (scene.background) labTop.push({ type: "rect", x: r3(bx - 0.8), y: r3(by - 0.6), w: r3(bw + 1.6), h: r3(bh + 1.2), fill: scene.background, fillOpacity: 0.85 });
           L.lines.forEach(function (line, k) {
-            lab.push(textItem(bx + bw / 2, by + lfs * 0.92 * 0.78 + k * L.box.lh + (lfs * 0.92 - lfs * 0.78) / 2, line, lfs, face, { anchor: "middle", fill: fill }));
+            labTop.push(textItem(bx + bw / 2, by + lfs * 0.92 * 0.78 + k * L.box.lh + (lfs * 0.92 - lfs * 0.78) / 2, line, lfs, face, { anchor: "middle", fill: fill }));
           });
           layout.labels.push({ traceId: L.R.id, peakId: L.pk.id, box: box, anchor: [L.ax, L.ay], user: user });
         }
-        items.push({ type: "group", clip: null, items: lab, role: "labels" });
+        items.push({ type: "group", clip: null, items: lab.concat(labTop), role: "labels" });
       }
       if (annFront.length) items.push({ type: "group", clip: null, items: annFront, role: "annotations" });
     });
