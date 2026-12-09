@@ -96,6 +96,32 @@
     return a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
   }
 
+  function leaderSeg(box, ax, ay) {
+    const cx = Math.min(Math.max(ax, box.x), box.x + box.w);
+    const cy = ay < box.y ? box.y - 0.5 : box.y + box.h + 0.8;
+    return [cx, cy, ax, ay - 1.2];
+  }
+  // Liang-Barsky clip test: does segment [x1,y1,x2,y2] touch the padded box?
+  function segHitsBox(sg, b, pad) {
+    pad = pad || 0;
+    const x0 = b.x - pad, x1 = b.x + b.w + pad, y0 = b.y - pad, y1 = b.y + b.h + pad;
+    const dx = sg[2] - sg[0], dy = sg[3] - sg[1];
+    let t0 = 0, t1 = 1;
+    const P = [-dx, dx, -dy, dy], Q = [sg[0] - x0, x1 - sg[0], sg[1] - y0, y1 - sg[1]];
+    for (let i = 0; i < 4; i++) {
+      if (P[i] === 0) { if (Q[i] < 0) return false; continue; }
+      const r = Q[i] / P[i];
+      if (P[i] < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return true;
+  }
+  function segCross(a, b) {
+    const o = function (p, q, r) { return Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])); };
+    const A = [a[0], a[1]], B = [a[2], a[3]], C = [b[0], b[1]], D = [b[2], b[3]];
+    return o(A, B, C) * o(A, B, D) < 0 && o(C, D, A) * o(C, D, B) < 0;
+  }
+
   // ------------------------------------------------------------ transforms
   function yTransforms(doc, results, traces) {
     const v = doc.view;
@@ -387,6 +413,7 @@
         });
         all.sort(function (a, b) { return a.ax - b.ax; });
         const placed = placedBoxes.slice();
+        const leaders = [];
         // Upper envelope of every curve in this panel (min y in pt per 0.5 pt
         // column) so auto-placed labels sit above all data, not just their own.
         const EC = 0.5, ncol = Math.ceil(PW / EC) + 1;
@@ -407,24 +434,56 @@
           for (let k = Math.max(0, Math.floor((x0 - left) / EC)); k <= Math.min(ncol - 1, Math.ceil((x1 - left) / EC)); k++) if (env[k] < m) m = env[k];
           return m;
         };
-        for (const L of all) {
+        for (let li = 0; li < all.length; li++) {
+          const L = all[li];
           const off = L.pk.record && L.pk.record.label_offset;
           const bw = L.box.w, bh = L.box.h;
           const defX = L.ax - bw / 2, defY = L.ay - 3 - bh;
           let bx, by, user = false;
           if (off) { bx = L.ax + off[0] - bw / 2; by = L.ay + off[1] - bh; user = true; }
           else {
-            bx = Math.min(Math.max(defX, 1), W - bw - 1);
-            by = Math.min(defY, curveTop(bx, bx + bw) - 2 - bh);
-            let guard = 0;
-            for (;;) {
-              const box = { x: bx, y: by, w: bw, h: bh };
-              const hit = placed.find(function (p) { return overlaps(box, p, 1); });
-              if (!hit || guard++ > 60) break;
-              by = Math.min(hit.y - bh - 1.5, curveTop(bx, bx + bw) - 2 - bh);
+            // Candidate search: for a set of horizontal shifts, stack the box
+            // just above the curves and any placed box, then score. A leader
+            // may not pass through another label and a box may not sit on
+            // another label's leader; crossing leaders cost extra.
+            let best = null;
+            const shifts = [0];
+            for (let k = 1; k <= 8; k++) shifts.push(k * 0.35 * bw, -k * 0.35 * bw);
+            // beside the apex: box edge just left / right of the anchor column
+            shifts.push(L.ax - 1 - bw - defX, L.ax + 1 - defX);
+            for (const dx of shifts) {
+              const cx0 = Math.min(Math.max(defX + dx, 1), W - bw - 1);
+              if (L.ax < cx0 - bw * 0.6 || L.ax > cx0 + bw * 1.6) continue;
+              let cy0 = Math.min(defY, curveTop(cx0, cx0 + bw) - 2 - bh);
+              let ok = false;
+              for (let guard = 0; guard < 60 && cy0 >= 1; guard++) {
+                const box = { x: cx0, y: cy0, w: bw, h: bh };
+                const hit = placed.find(function (p) { return overlaps(box, p, 1); }) ||
+                  leaders.find(function (sg) { return segHitsBox(sg, box, 0.6); });
+                if (!hit) { ok = true; break; }
+                const hy = hit.w !== undefined ? hit.y : Math.min(hit[1], hit[3]);
+                cy0 = Math.min(hy - bh - 1.5, cy0 - 1);
+              }
+              if (!ok) continue;
+              const box = { x: cx0, y: cy0, w: bw, h: bh };
+              const sg = leaderSeg(box, L.ax, L.ay);
+              if (Math.hypot(cx0 - defX, cy0 - defY) > 4 && placed.some(function (p) { return segHitsBox(sg, p, 0.4); })) continue;
+              let score = Math.abs(cy0 - defY) + 1.6 * Math.abs(cx0 - defX);
+              for (const o of leaders) if (segCross(sg, o)) score += 40;
+              // keep not-yet-placed peaks' apex columns free for their own leaders
+              for (let oi = li + 1; oi < all.length; oi++) { const o = all[oi]; if (o.ax > cx0 - 0.5 && o.ax < cx0 + bw + 0.5 && cy0 < o.ay) score += 50; }
+              // a leader that dips below the data envelope crosses a curve
+              for (let k = 1; k < 20; k++) {
+                const f = k / 20, qx = sg[0] + (sg[2] - sg[0]) * f, qy = sg[1] + (sg[3] - sg[1]) * f;
+                if (Math.hypot(qx - L.ax, qy - L.ay) < 3) break;
+                if (qy > curveTop(qx - 0.25, qx + 0.25) + 0.5) { score += 60; break; }
+              }
+              if (!best || score < best.s) best = { s: score, x: cx0, y: cy0 };
             }
-            if (by < 1) {
+            if (best) { bx = best.x; by = best.y; }
+            else {
               // no room above: slide sideways at the top
+              bx = Math.min(Math.max(defX, 1), W - bw - 1);
               by = Math.max(1, py);
               for (let k = 1; k < 40; k++) {
                 const box = { x: bx, y: by, w: bw, h: bh };
@@ -440,10 +499,10 @@
           const multi = traces.length > 1 && !stacked;
           const fill = multi ? (L.R.color === "#fde725" ? "#8a7d00" : L.R.color) : INK;
           if (leader) {
-            const cx = Math.min(Math.max(L.ax, bx), bx + bw);
-            const cy = L.ay < by ? by - 0.5 : by + bh + 0.8;
+            const sg = leaderSeg(box, L.ax, L.ay);
+            leaders.push(sg);
             const sel = opts.selection && opts.selection.peakId === L.pk.id;
-            lab.push({ type: "path", pts: [r3(cx), r3(cy), r3(L.ax), r3(L.ay - 1.2)], stroke: sel && display ? "#c2410c" : "#7a7a7a", strokeWidth: 0.5 });
+            lab.push({ type: "path", pts: sg.map(r3), stroke: sel && display ? "#c2410c" : "#7a7a7a", strokeWidth: 0.5 });
           }
           L.lines.forEach(function (line, k) {
             lab.push(textItem(bx + bw / 2, by + lfs * 0.92 * 0.78 + k * L.box.lh + (lfs * 0.92 - lfs * 0.78) / 2, line, lfs, face, { anchor: "middle", fill: fill }));

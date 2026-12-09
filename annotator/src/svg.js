@@ -52,7 +52,7 @@
           defs.push('<clipPath id="' + id + '"><rect x="' + num(it.clip.x) + '" y="' + num(it.clip.y) + '" width="' + num(it.clip.w) + '" height="' + num(it.clip.h) + '"/></clipPath>');
           open += ' clip-path="url(#' + id + ')"';
         }
-        if (it.role && opts.display) open += ' data-role="' + esc(it.role) + '"';
+        if (it.role) open += ' data-role="' + esc(it.role) + '"';
         out.push(open + ">");
         for (const c of it.items) emit(c);
         out.push("</g>");
