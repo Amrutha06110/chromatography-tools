@@ -38,6 +38,10 @@ chunks). `app.js` is the only DOM code. `tools/render.mjs` + `tools/cdp.mjs` ren
 6. PDF/SVG are vector only, with extractable text.
 7. Edge cases (NaN/unsorted time, short signals, no peaks, crossed bounds, duplicate names, > 500k points interactive).
 
+MW calibration (SEC protein standards) follows the same rule: `fit_mw_calibration` in core.py is
+the oracle for `core.fitCalibration`; golden cases live in `parity.json` under `calibration`, and
+`cli.py` re-fits and checks every MW.
+
 **Never change integration logic without updating the golden files and the parity tests**
 (`annotator/tools/make_golden.py`, `annotator/tests/parity.test.js`), in both `core.py` and `core.js`.
 

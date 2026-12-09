@@ -135,6 +135,32 @@ behaves the same; downloads go through the artifact's download prompt, and there
 local-file access beyond the files you choose. Save a session file to keep your work: the
 artifact does not rely on browser storage.
 
+### MW calibration with protein standards (SEC)
+
+Open **MW calibration**, tick **Calibrate**, and choose the run that holds your standards (a run
+named like `std`, `standard` or `calib` is picked for you). The **Bio-Rad gel filtration
+standard** (thyroglobulin 670, γ-globulin 158, ovalbumin 44, myoglobin 17, vitamin B12 1.35 kDa)
+is built in; **Add standard** switches to a custom list you can edit.
+
+- **Peak assignment.** Auto-assign gives the largest peaks of the standards run, in elution
+  order, to the standards in order of decreasing MW. Change any assignment from the standard's
+  **Peak** menu, untick **Use** to leave a standard out of the fit, or **Clear** them all.
+  Assignments are stored as retention times, re-attach after re-detection like bound edits, and
+  raise a notice if a peak is lost, shared by two standards, or out of MW order.
+- **Fit.** log10(MW) against retention time, linear by default, with quadratic and cubic as
+  options. The panel shows the curve with the standards and every sample peak, the equation, R²
+  and each standard's deviation (fitted vs nominal MW, highlighted beyond ±10 %).
+- **Results.** Every peak gets an MW: in the **Peaks** table, in the summary CSV (`mw_kda`,
+  `mw_extrapolated`, `standard`), in labels (`{mw:.0f}`, `{mw_flag}`, `{std}`, or the "MW, area %"
+  preset) and in every export's provenance. Peaks outside the standards' retention range are
+  extrapolated and marked `*`. **Calibration CSV** exports the standards and fit parameters.
+- **MW axis.** Optionally draws an MW (kDa) axis along the top of the figure, only over the
+  calibrated range and only when the fit is one-to-one.
+- A session keeps the calibration (with the standard times), so it can be reused for later
+  samples even without the standards run loaded; you'll see a notice that stored times are used.
+- The CLI re-fits the calibration with `chromatography.core.fit_mw_calibration` and checks every
+  MW (1e-9 relative).
+
 ### Session format
 
 JSON, schema `hplc-annotator/session` version 1 (full description in `docs/SPEC.md` §5):
@@ -174,6 +200,11 @@ JS tests with `node --test annotator/tests`.
 - Savitzky–Golay output is bit-identical to scipy for the technique defaults; some larger
   windows (e.g. 21/4, 31/5) agree to ~1e-15 rather than bitwise, which can only matter for exactly
   tied samples on a flat signal.
+- MW calibration is against retention time (min), not Kav: there is no void/total-volume or
+  flow-rate input. MW from SEC is an estimate relative to globular protein standards; shape,
+  glycosylation and column interactions shift it, and extrapolated values (`*`) are less reliable.
+- The Greek γ in "γ-globulin" prints as `?` in PDF exports (Windows-1252 limit above) if you put
+  standard names in labels; rename the standard in a custom list to "gamma-globulin" if needed.
 - Not included: vendor binary formats (.D, .rdf), digitising chromatogram images, compound
   identification, system suitability, multi-wavelength overlays from one run, a visual
   baseline-point editor (manual baseline points are typed in the Peaks table as `t,v; t,v`), and

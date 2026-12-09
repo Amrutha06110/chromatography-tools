@@ -22,6 +22,12 @@ description: Domain rules and accuracy invariants for the HPLC chromatogram anno
 - Exports use full-resolution data. Decimation is for display only and must preserve apices.
 - Any change to integration logic requires regenerating the golden JSON and passing the Python/JS parity tests.
 
+## MW calibration (SEC)
+- log10(MW in kDa) as a polynomial (degree 1-3) in retention time, fitted to assigned standards.
+  Larger standards elute first; assignments are stored as times, never peak indices.
+- Every peak's MW comes from the same fit object; values outside the standards' time range are
+  flagged as extrapolated (`*`), and no MW axis is drawn for a non-monotonic fit.
+
 ## In this repo
 - Python oracle: `chromatography/core.py`. JS port: `annotator/src/core.js` (scipy-exact SG incl. its
   coefficient table `sgtable.js`, FMA emulation, `find_peaks`, prominences, pairwise trapezoid).

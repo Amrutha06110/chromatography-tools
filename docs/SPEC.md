@@ -150,9 +150,21 @@ outside Windows-1252 become `?` in PDF.
             "axis_width": 0.75, "x_label": null, "y_label": null, "grid": false,
             "y_scale": "linear", "legend": "top-right", "ticks_x": null, "ticks_y": null},
   "figure": {"width_mm": 180, "height_mm": 110, "preset": "double", "unit": "mm", "dpi": 600,
-             "format": "png", "background": "white"}
+             "format": "png", "background": "white"},
+  "calibration": {"enabled": false, "kit": "biorad-gfs" | "custom", "trace": "tr_1" | null,
+                  "degree": 1 | 2 | 3, "mw_axis": false,
+                  "standards": [{"id": "std_1", "name": "Thyroglobulin (bovine)", "mw_kda": 670,
+                                 "time": 8.62 | null, "use": true}]}
 }
 ```
+
+MW calibration (added after v1, same schema version: older sessions load with it disabled):
+`time` is the assigned peak's apex time in minutes. On compute, each standard re-attaches to the
+nearest peak of the standards trace within max(1 % of the run, 3 samples); if none is there, or
+the trace is not loaded, the stored time is used with a notice. The fit is
+`core.fitCalibration` = `chromatography.core.fit_mw_calibration` (log10 MW/kDa as a polynomial
+in retention time; golden-tested to 1e-9). Every peak gets `mw` and `mwExtrapolated`
+(outside the standards' time range); labels, table, CSV and provenance read those fields.
 
 Loading: datasets are matched by sha256; embedded CSV text (on by default) makes a session
 self-contained. Unknown fields are ignored, missing fields take defaults; `version > 1` is refused

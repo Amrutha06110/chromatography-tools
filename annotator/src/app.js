@@ -68,6 +68,7 @@
     $("#overlay").setAttribute("viewBox", "0 0 " + f.W + " " + f.H);
     if (!(drag && drag.type === "bound")) renderTable(); else renderTable(true);
     renderNotices();
+    renderCalibration();
     if (fullRender) { fullRender = false; }
     if (lastPointer) readout(lastPointer);
     if (!$("#export-modal").hidden) renderExportInfo();
@@ -88,6 +89,8 @@
     if (!liveOnly && active && tb.contains(active)) return; // don't clobber typing
     const rows = [];
     let count = 0;
+    const mwOn = !!(results.calibration && results.calibration.fit);
+    $("#th-mw").hidden = !mwOn;
     for (const R of results.traces) {
       for (const pk of R.peaks) {
         count++;
@@ -105,6 +108,7 @@
           '<td class="num">' + format.pyFormat(pk.height, ".4g") + "</td>" +
           '<td class="num">' + format.pyFormat(pk.area, ".5g") + "</td>" +
           '<td class="num"><b>' + fmtNum(pk.areaPct, 2) + "</b></td>" +
+          (mwOn ? '<td class="num"' + (pk.mwExtrapolated ? ' title="Outside the standards\' retention range (extrapolated)"' : "") + ">" + (pk.mw == null ? "" : format.pyFormat(pk.mw, pk.mw >= 100 ? ".0f" : pk.mw >= 10 ? ".1f" : ".2f") + (pk.mwExtrapolated ? '<span class="mwx">*</span>' : "")) + "</td>" : "") +
           '<td><select data-f="baseline" aria-label="Baseline"><option value=""' + (bsel === "" ? " selected" : "") + ">default (" + esc(doc.integration.baseline) + ")</option>" +
           ["none", "drop", "linear", "manual"].map(function (m) { return '<option value="' + m + '"' + (bsel === m ? " selected" : "") + ">" + m + "</option>"; }).join("") + "</select>" +
           (pk.baselineMethod === "manual" ? ' <input class="lab" data-f="points" value="' + esc(pts) + '" placeholder="t,y; t,y" aria-label="Manual baseline points">' : "") + "</td>" +
@@ -112,19 +116,19 @@
           '<td class="act"><button data-act="reset" title="Reset to auto (R)" aria-label="Reset to auto">↺</button> <button data-act="del" title="Remove peak (Delete)" aria-label="Remove peak">✕</button></td></tr>');
       }
     }
-    if (!count) rows.push('<tr class="empty"><td colspan="12">' + (results.traces.length ? "No peaks retained. Lower the minimum height or prominence, or double-click a peak on the figure to add it." : "No data yet. Open CSV files or a folder, or drop them on the window.") + "</td></tr>");
+    if (!count) rows.push('<tr class="empty"><td colspan="' + (mwOn ? 13 : 12) + '">' + (results.traces.length ? "No peaks retained. Lower the minimum height or prominence, or double-click a peak on the figure to add it." : "No data yet. Open CSV files or a folder, or drop them on the window.") + "</td></tr>");
     tb.innerHTML = rows.join("");
     $("#peak-count").textContent = count ? "(" + count + ")" : "";
   }
 
   function renderNotices() {
     const items = [];
-    for (const n of results.notices) items.push({ level: n.level, text: n.text });
+    for (const n of results.notices) items.push({ level: n.level, text: n.text, act: n.kind === "std-lost" ? { kind: "stdclear", stdId: n.stdId } : null });
     for (const R of results.traces) {
       for (const n of R.notices) items.push({ level: n.level, text: R.label + ": " + n.text, act: n.kind === "unmatched" ? { kind: "forget", traceId: R.id, recordId: n.recordId } : null });
       for (const x of R.excluded) items.push({ level: x.reason === "removed" ? "info" : "warn", text: R.label + ": " + x.text, act: x.peak.record ? { kind: x.reason === "removed" ? "restore" : x.reason === "crossed" ? "resetbounds" : "resetbase", traceId: R.id, recordId: x.peak.record.id } : null });
     }
-    const label = { restore: "Restore", resetbounds: "Reset bounds", forget: "Discard edit", resetbase: "Reset baseline" };
+    const label = { restore: "Restore", resetbounds: "Reset bounds", forget: "Discard edit", resetbase: "Reset baseline", stdclear: "Clear assignment" };
     $("#notice-list").innerHTML = items.length ? items.map(function (n, i) {
       return '<li class="' + esc(n.level) + '"><span class="lvl">' + (n.level === "error" ? "Error" : n.level === "warn" ? "Check" : "Note") + "</span><span>" + esc(n.text) + "</span>" +
         (n.act ? '<button class="btn small" data-i="' + i + '">' + label[n.act.kind] + "</button>" : "") + "</li>";
@@ -159,6 +163,7 @@
     ["#exp-font", "style.font", "select"], ["#exp-size", "style.font_size", "num"],
     ["#exp-lw", "style.line_width", "num"], ["#exp-aw", "style.axis_width", "num"],
     ["#exp-bg", "figure.background", "select"], ["#exp-embed", "figure.embed_data", "check"],
+    ["#cal-on", "calibration.enabled", "check"], ["#cal-degree", "calibration.degree", "num"], ["#cal-axis", "calibration.mw_axis", "check"],
   ];
   function getPath(o, p) { return p.split(".").reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
   function setPath(o, p, v) { const ks = p.split("."); const last = ks.pop(); ks.reduce(function (a, k) { return a[k]; }, o)[last] = v; }
@@ -464,6 +469,7 @@
 
   /** Build export bytes for a format: "svg" | "pdf" | "png" | "tiff" | "csv" | "csv-wide" | "session". */
   async function exportBytes(fmt) {
+    if (fmt === "csv-cal") return new TextEncoder().encode(model.calibrationCSV(doc, model.compute(doc, datasets, detCache)));
     if (fmt === "csv" || fmt === "csv-wide") {
       const res = model.compute(doc, datasets, detCache);
       return new TextEncoder().encode(fmt === "csv" ? model.summaryCSV(doc, res) : model.summaryWideCSV(doc, res));
@@ -959,6 +965,7 @@
     if (!b) return;
     const n = $("#notice-list")._items[Number(b.dataset.i)];
     if (!n || !n.act) return;
+    if (n.act.kind === "stdclear") { edit(function () { const st = doc.calibration.standards.find(function (x) { return x.id === n.act.stdId; }); if (st) st.time = null; }); return; }
     edit(function () {
       const t = model.findTrace(doc, n.act.traceId);
       const r = t && t.peaks.find(function (x) { return x.id === n.act.recordId; });
@@ -968,6 +975,161 @@
       if (n.act.kind === "forget") t.peaks = t.peaks.filter(function (x) { return x !== r; });
       if (n.act.kind === "resetbase") { r.baseline = null; r.baseline_points = null; }
     });
+  }
+
+  // ------------------------------------------------------------ MW calibration panel
+  function calTrace() { return results.traces.find(function (R) { return R.id === doc.calibration.trace; }) || null; }
+
+  function renderCalibration() {
+    const C = doc.calibration, cal = results.calibration;
+    $("#cal-body").hidden = !C.enabled;
+    // standards run options
+    const ts = $("#cal-trace");
+    if (document.activeElement !== ts) {
+      ts.innerHTML = '<option value="">Choose a run…</option>' + results.traces.map(function (R) { return '<option value="' + esc(R.id) + '">' + esc(R.label) + (R.dataset ? "" : " (not loaded)") + "</option>"; }).join("") +
+        (C.trace && !calTrace() ? '<option value="' + esc(C.trace) + '">(removed run: stored times)</option>' : "");
+      ts.value = C.trace || "";
+    }
+    const ks = $("#cal-kit");
+    if (document.activeElement !== ks) ks.value = model.STANDARD_KITS[C.kit] ? C.kit : "custom";
+    if (!C.enabled) return;
+    // standards table
+    const tb = $("#cal-table tbody");
+    if (!tb.contains(document.activeElement)) {
+      const R = calTrace();
+      const peaks = R && R.dataset ? R.peaks : [];
+      const rowsById = {};
+      if (cal) for (const r of cal.standards) rowsById[r.id] = r;
+      const custom = !model.STANDARD_KITS[C.kit];
+      tb.innerHTML = C.standards.map(function (st) {
+        const r = rowsById[st.id] || {};
+        let opts = '<option value="">—</option>' + peaks.map(function (pk) {
+          const v = format.fixed(pk.time, 4);
+          return '<option value="' + v + '"' + (r.peakId === pk.id ? " selected" : "") + ">" + format.fixed(pk.time, 2) + "</option>";
+        }).join("");
+        if (st.time != null && !r.peakId) opts += '<option value="' + st.time + '" selected>' + format.fixed(st.time, 2) + (r.status === "lost" ? " ?" : "") + "</option>";
+        const dev = r.residualPct;
+        return '<tr data-id="' + esc(st.id) + '" class="' + (r.status === "lost" ? "lost" : "") + (st.use === false ? " off" : "") + '">' +
+          '<td><input type="checkbox" data-f="use"' + (st.use !== false ? " checked" : "") + ' aria-label="Use ' + esc(st.name) + ' in the fit"></td>' +
+          (custom
+            ? '<td><input type="text" data-f="name" value="' + esc(st.name) + '" aria-label="Standard name"><input type="number" data-f="mw" step="any" min="0" value="' + (st.mw_kda == null ? "" : st.mw_kda) + '" placeholder="kDa" aria-label="MW in kDa"></td>'
+            : '<td class="std" title="' + esc(st.name + ", " + st.mw_kda + " kDa") + '"><span>' + esc(st.name) + "</span><small>" + esc(st.mw_kda) + " kDa</small></td>") +
+          '<td><select data-f="time" aria-label="Assigned peak for ' + esc(st.name) + '">' + opts + "</select></td>" +
+          '<td class="num' + (dev != null && Math.abs(dev) > 10 ? " bad" : "") + '">' + (dev == null ? "" : (dev > 0 ? "+" : "") + format.fixed(dev, 1)) + "</td>" +
+          '<td>' + (custom ? '<button class="x" data-f="del" title="Remove standard" aria-label="Remove ' + esc(st.name) + '">✕</button>' : "") + "</td></tr>";
+      }).join("");
+    }
+    const f = cal && cal.fit;
+    $("#cal-eq").textContent = f ? model.calibrationEquation(f) + "  ·  R\u00b2 = " + format.fixed(f.r2, 4) + "  ·  " + f.n + " standards, " + format.fixed(f.tMin, 2) + "\u2013" + format.fixed(f.tMax, 2) + " min" + (f.monotonic ? "" : "  ·  not one-to-one") :
+      (cal && cal.error ? cal.error : "Assign standard peaks to fit the curve.");
+    $("#cal-axis").disabled = !(f && f.monotonic);
+    drawCalPlot();
+  }
+
+  function drawCalPlot() {
+    const svgEl = $("#cal-plot");
+    const W = svgEl.clientWidth, H = svgEl.clientHeight;
+    if (!W || !H) return;
+    const cal = results.calibration, f = cal && cal.fit;
+    const stds = cal ? cal.standards.filter(function (r) { return r.time != null && r.mw_kda > 0; }) : [];
+    const samples = [];
+    if (f) for (const R of results.traces) if (R.id !== doc.calibration.trace) for (const pk of R.peaks) samples.push({ t: pk.time, mw: pk.mw, c: R.color, x: pk.mwExtrapolated });
+    if (!stds.length) { svgEl.innerHTML = '<text x="' + W / 2 + '" y="' + H / 2 + '" text-anchor="middle" font-size="12" fill="currentColor" opacity=".6">No standards assigned</text>'; return; }
+    const ts = stds.map(function (r) { return r.time; }).concat(samples.map(function (p) { return p.t; }));
+    const ms = stds.map(function (r) { return r.mw_kda; }).concat(samples.map(function (p) { return p.mw; }));
+    let t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts);
+    const tp = Math.max(0.5, (t1 - t0) * 0.08); t0 -= tp; t1 += tp;
+    let l0 = Math.floor(Math.log10(Math.min.apply(null, ms))), l1 = Math.ceil(Math.log10(Math.max.apply(null, ms)));
+    if (l1 - l0 < 1) { l0 -= 1; l1 += 1; }
+    const L = 34, B = 20, T = 16, Rr = 8;
+    const X = function (t) { return L + (t - t0) / (t1 - t0) * (W - L - Rr); };
+    const Y = function (mw) { return T + (l1 - Math.log10(mw)) / (l1 - l0) * (H - T - B); };
+    const o = [];
+    const ink = "currentColor";
+    o.push('<g font-size="10" fill="' + ink + '" opacity=".75">');
+    for (let e = l0; e <= l1; e++) {
+      const y = Y(Math.pow(10, e));
+      o.push('<line x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y + '" y2="' + y + '" stroke="' + ink + '" stroke-opacity=".12"/>');
+      o.push('<text x="' + (L - 4) + '" y="' + (y + 3.5) + '" text-anchor="end">' + (e >= 0 ? String(Math.pow(10, e)) : String(Math.pow(10, e).toPrecision(1))) + "</text>");
+    }
+    const step = [0.5, 1, 2, 5, 10][[0.5, 1, 2, 5, 10].findIndex(function (s) { return (t1 - t0) / s <= 6; })] || 10;
+    for (let v = Math.ceil(t0 / step) * step; v <= t1; v += step) o.push('<text x="' + X(v) + '" y="' + (H - 6) + '" text-anchor="middle">' + +v.toFixed(2) + "</text>");
+    o.push('<text x="' + (L - 4) + '" y="10" text-anchor="end" font-size="9">kDa</text><text x="' + (W - Rr) + '" y="' + (H - B - 4) + '" text-anchor="end" font-size="9">min</text></g>');
+    if (f) {
+      const seg = function (a, b, dash) {
+        const pts = [];
+        for (let k = 0; k <= 40; k++) { const t = a + (b - a) * k / 40, m = f.mw(t); if (isFinite(m) && m > 0) pts.push(X(t).toFixed(1) + "," + Math.max(-50, Math.min(H + 50, Y(m))).toFixed(1)); }
+        o.push('<polyline points="' + pts.join(" ") + '" fill="none" stroke="' + ink + '" stroke-width="1.3"' + (dash ? ' stroke-dasharray="3 3" stroke-opacity=".55"' : "") + "/>");
+      };
+      o.push('<g clip-path="inset(0)">');
+      seg(t0, f.tMin, true); seg(f.tMin, f.tMax, false); seg(f.tMax, t1, true);
+      o.push("</g>");
+      for (const p of samples) o.push('<circle cx="' + X(p.t).toFixed(1) + '" cy="' + Y(p.mw).toFixed(1) + '" r="3.2" fill="none" stroke="' + esc(p.c) + '" stroke-width="1.4"' + (p.x ? ' stroke-dasharray="2 1.5"' : "") + "><title>" + esc(format.fixed(p.t, 2) + " min → " + format.pyFormat(p.mw, ".3g") + " kDa" + (p.x ? " (extrapolated)" : "")) + "</title></circle>");
+    }
+    for (const r of stds) o.push('<circle cx="' + X(r.time).toFixed(1) + '" cy="' + Y(r.mw_kda).toFixed(1) + '" r="3.4" fill="' + (r.use ? "#c2410c" : "none") + '" stroke="#c2410c" stroke-width="1.2"><title>' + esc(r.name + ": " + r.mw_kda + " kDa at " + format.fixed(r.time, 2) + " min") + "</title></circle>");
+    svgEl.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svgEl.innerHTML = o.join("");
+  }
+
+  function bindCalibration() {
+    $("#cal-kit").innerHTML = Object.keys(model.STANDARD_KITS).map(function (k) { return '<option value="' + k + '">' + esc(model.STANDARD_KITS[k].title) + "</option>"; }).join("") + '<option value="custom">Custom list</option>';
+    $("#cal-on").addEventListener("change", function () {
+      if (!doc.calibration.enabled || doc.calibration.trace) return;
+      // pick a run that looks like standards, if there is one
+      results = model.compute(doc, datasets, detCache);
+      const guess = results.traces.find(function (R) { return /std|standard|calib|marker|ladder/i.test(R.label + " " + (R.dataset ? R.dataset.name : "")); });
+      if (guess) { edit(function () { doc.calibration.trace = guess.id; }); results = model.compute(doc, datasets, detCache); autoAssign(true); }
+    });
+    $("#cal-trace").addEventListener("change", function (e) {
+      edit(function () { doc.calibration.trace = e.target.value || null; });
+      if (doc.calibration.trace && !doc.calibration.standards.some(function (st) { return st.time != null; })) { results = model.compute(doc, datasets, detCache); autoAssign(true); }
+    });
+    $("#cal-kit").addEventListener("change", function (e) {
+      const v = e.target.value;
+      edit(function () { doc.calibration.kit = v; if (v !== "custom") doc.calibration.standards = model.kitStandards(v); });
+      if (v !== "custom" && doc.calibration.trace) { results = model.compute(doc, datasets, detCache); autoAssign(true); }
+    });
+    $("#cal-auto").addEventListener("click", function () { results = model.compute(doc, datasets, detCache); autoAssign(false); });
+    $("#cal-clear").addEventListener("click", function () { edit(function () { for (const st of doc.calibration.standards) st.time = null; }); });
+    $("#cal-add").addEventListener("click", function () {
+      edit(function () { doc.calibration.standards.push({ id: model.newId(doc, "std"), name: "Standard", mw_kda: null, time: null, use: true }); doc.calibration.kit = "custom"; });
+      $("#cal-kit").value = "custom";
+      setTimeout(function () { const rows = $$("#cal-table tbody tr"); const last = rows[rows.length - 1]; if (last) $("input[data-f=name]", last).select(); }, 30);
+    });
+    $("#cal-csv").addEventListener("click", async function () { try { const r = await saveFile((doc.figure.name || "chromatogram") + "_calibration.csv", await exportBytes("csv-cal")); if (r !== "declined") toast("Saved calibration CSV."); } catch (err) { toast("Save failed: " + err.message, true); } });
+    $("#lab-preset").addEventListener("change", function (e) {
+      const v = e.target.value; e.target.value = "";
+      if (!v) return;
+      edit(function () { doc.labels.template = v; });
+      syncControls();
+      if (/\{mw/.test(v) && !(results.calibration && results.calibration.fit)) toast("MW fields stay empty until a calibration is fitted (MW calibration panel).", true);
+    });
+    const tb = $("#cal-table tbody");
+    const onEdit = function (e) {
+      const el = e.target, tr = el.closest("tr[data-id]");
+      if (!tr || !el.dataset.f) return;
+      const st = doc.calibration.standards.find(function (x) { return x.id === tr.dataset.id; });
+      if (!st) return;
+      const f = el.dataset.f;
+      if (f === "del" && e.type === "click") { edit(function () { doc.calibration.standards = doc.calibration.standards.filter(function (x) { return x !== st; }); doc.calibration.kit = "custom"; }); return; }
+      if (e.type !== "change") return;
+      edit(function () {
+        if (f === "use") st.use = el.checked;
+        if (f === "name") { st.name = el.value; doc.calibration.kit = "custom"; }
+        if (f === "mw") { const v = parseFloat(el.value); st.mw_kda = isFinite(v) && v > 0 ? v : null; doc.calibration.kit = "custom"; }
+        if (f === "time") st.time = el.value === "" ? null : Number(el.value);
+      });
+      el.blur();
+    };
+    tb.addEventListener("change", onEdit);
+    tb.addEventListener("click", onEdit);
+    $("#sec-cal").addEventListener("toggle", function () { drawCalPlot(); });
+  }
+
+  function autoAssign(quiet) {
+    let msg;
+    edit(function () { msg = model.autoAssignStandards(doc, results); });
+    if (!quiet || msg.assigned < doc.calibration.standards.length) toast(msg.text, msg.assigned === 0);
   }
 
   // ------------------------------------------------------------ annotations panel
@@ -1050,6 +1212,7 @@
     $("#peak-table").addEventListener("change", onTableEvent);
     $("#peak-table").addEventListener("focusout", function () { setTimeout(function () { if (!$("#peak-table").contains(document.activeElement)) renderTable(); }, 0); });
     $("#notice-list").addEventListener("click", onNoticeClick);
+    bindCalibration();
     $$(".tabs [role=tab]").forEach(function (b) {
       b.addEventListener("click", function () {
         $$(".tabs [role=tab]").forEach(function (x) { x.setAttribute("aria-selected", String(x === b)); });

@@ -83,13 +83,19 @@ async function main() {
   if (formats.includes("svg")) put(name + ".svg", svg.toSVG(sc, { title: name }));
   if (formats.includes("pdf")) put(name + ".pdf", pdf.toPDF(sc, { title: name, subject: meta.text, provenanceJSON: meta.json }));
   if (formats.includes("csv")) put(name + "_peaks.csv", model.summaryCSV(doc, res));
+  if (formats.includes("csv") && res.calibration) put(name + "_calibration.csv", model.calibrationCSV(doc, res));
   put("_session.json", model.serialize(Object.assign(model.clone(doc), { figure: Object.assign({}, doc.figure, { embed_data: true }) }), datasets, null));
   put("_peaks.json", JSON.stringify({
     detection: doc.detection, technique: doc.technique,
     traces: res.traces.map((R) => ({
       id: R.id, label: R.label, file: R.dataset && R.dataset.name, sha256: R.dataset && R.dataset.sha256,
-      peaks: R.peaks.map((p) => ({ id: p.id, apex: p.apex, start: p.start, end: p.end, time: p.time, area: p.area, area_pct: p.areaPct, baseline: p.baselineMethod, baseline_points: p.baselinePoints, auto: !p.record, manual: p.manual, label: p.labelText })),
+      peaks: R.peaks.map((p) => ({ id: p.id, apex: p.apex, start: p.start, end: p.end, time: p.time, area: p.area, area_pct: p.areaPct, baseline: p.baselineMethod, baseline_points: p.baselinePoints, auto: !p.record, manual: p.manual, label: p.labelText, mw_kda: p.mw, mw_extrapolated: p.mw == null ? null : p.mwExtrapolated })),
     })),
+    calibration: res.calibration ? {
+      degree: Number(doc.calibration.degree) || 1,
+      standards: res.calibration.standards.filter((r) => r.use && r.time != null && r.mw_kda > 0).map((r) => ({ name: r.name, mw_kda: Number(r.mw_kda), rt_min: r.time })),
+      fit: res.calibration.fit ? { r2: res.calibration.fit.r2, coefficients: res.calibration.fit.coefficients, t_min: res.calibration.fit.tMin, t_max: res.calibration.fit.tMax } : null,
+    } : null,
   }, null, 1));
   if (a["dump-traces"]) {
     // full-precision arrays for the Python oracle (JSON numbers round-trip exactly)
@@ -108,8 +114,8 @@ async function main() {
         await page.evaluate(`(async()=>{HPLCApp.clear(); await HPLCApp.loadSessionText(${JSON.stringify(sessionText)}); return true;})()`);
         await page.evaluate(EXPORT_B64 + ";1");
         // the browser must compute the same peaks as Node
-        const bp = await page.evaluate("JSON.stringify(HPLCApp.results().traces.map(R=>R.peaks.map(p=>[p.id,p.start,p.end,p.area,p.areaPct])))");
-        const np = JSON.stringify(res.traces.map((R) => R.peaks.map((p) => [p.id, p.start, p.end, p.area, p.areaPct])));
+        const bp = await page.evaluate("JSON.stringify(HPLCApp.results().traces.map(R=>R.peaks.map(p=>[p.id,p.start,p.end,p.area,p.areaPct,p.mw])))");
+        const np = JSON.stringify(res.traces.map((R) => R.peaks.map((p) => [p.id, p.start, p.end, p.area, p.areaPct, p.mw])));
         if (bp !== np) throw new Error("browser and Node results differ");
         for (const f of raster) {
           const b64 = await page.evaluate(`__exp(${JSON.stringify(f === "tif" ? "tiff" : f)})`);

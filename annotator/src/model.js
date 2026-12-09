@@ -15,7 +15,7 @@
   "use strict";
 
   const APP = "HPLC Chromatogram Annotator";
-  const APP_VERSION = "1.0.0";
+  const APP_VERSION = "1.1.0";
   const SCHEMA = "hplc-annotator/session";
   const SCHEMA_VERSION = 1;
 
@@ -355,7 +355,7 @@
     rows.push("parameter,value");
     const f = cal.fit;
     const kit = STANDARD_KITS[doc.calibration.kit];
-    const params = [["model", "log10(MW/kDa) = polynomial in retention time (min)"], ["degree", doc.calibration.degree],
+    const params = [["model", "log10(MW/kDa) = polynomial in retention time (min)"], ["degree", String(Number(doc.calibration.degree) || 1)],
       ["kit", kit ? kit.title : "custom"], ["standards_trace", cal.traceId || ""]];
     if (f) {
       f.coefficients.forEach(function (c, i) { params.push(["coef_t^" + (f.degree - i), c]); });

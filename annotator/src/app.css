@@ -119,3 +119,28 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
   .dbody{grid-template-columns:minmax(0,1fr)}
   .readout{max-width:100%;margin-left:0}
 }
+/* MW calibration */
+.btnrow{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+table.cal{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed;margin-top:4px}
+.cal th{text-align:left;font-weight:600;color:var(--mute);padding:3px 3px;border-bottom:1px solid var(--line);font-size:11px}
+.cal td{padding:2px 3px;border-bottom:1px solid var(--line);vertical-align:middle}
+.cal th:nth-child(1),.cal td:nth-child(1){width:30px;text-align:center}
+.cal th:nth-child(3),.cal td:nth-child(3){width:76px}
+.cal th:nth-child(4),.cal td:nth-child(4){width:42px}
+.cal th:nth-child(5),.cal td:nth-child(5){width:20px}
+.cal td.std span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal td.std small{display:block;color:var(--mute);font-size:11px;font-variant-numeric:tabular-nums}
+.cal td input[data-f=mw]{margin-top:2px}
+.cal .num{text-align:right;font-variant-numeric:tabular-nums}
+.cal input[type=text],.cal input[type=number],.cal select{min-height:24px;padding:2px 4px;font-size:12px}
+.cal input[type=number]{text-align:right;-moz-appearance:textfield}
+.cal input[type=number]::-webkit-inner-spin-button{display:none}
+.cal tr.lost td{background:light-dark(#fff4e5,#3a2a12)}
+.cal tr.off td:not(:first-child){opacity:.5}
+.cal .x{border:0;background:none;color:var(--mute);cursor:pointer;font-size:14px;min-width:20px;min-height:22px;padding:0}
+.cal .bad{color:var(--warn);font-weight:600}
+.calfig{margin:8px 0 2px}
+#cal-plot{display:block;width:100%;height:170px;background:var(--btn);border:1px solid var(--line);border-radius:6px}
+.calfig figcaption{font-size:11.5px;color:var(--mute);margin-top:4px;font-variant-numeric:tabular-nums;line-height:1.35}
+#cal-body[hidden]{display:none}
+.peaks .mwx{color:var(--warn)}

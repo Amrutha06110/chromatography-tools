@@ -183,3 +183,29 @@ test("inverse mapping (for the MW axis) round-trips inside the range", function 
   assert.equal(fit.timeFor(5000), null);
   assert.equal(fit.timeFor(0.5), null);
 });
+
+test("MW axis: drawn on top only for an enabled, one-to-one fit, inside the calibrated range", function () {
+  const scene = require("../src/scene.js");
+  const svg = require("../src/svg.js");
+  const S = setup();
+  assign(S);
+  S.doc.calibration.mw_axis = true;
+  let res = model.compute(S.doc, S.ds);
+  let sc = scene.build(S.doc, res, { mode: "export" });
+  let text = svg.toSVG(sc, {});
+  assert.match(text, />MW \(kDa\)</);
+  for (const v of ["100", "10"]) assert.match(text, new RegExp(">" + v + "<"));
+  const panel = sc.layout.panels[0];
+  assert.ok(panel.y > 20, "plot pushed down to make room for the axis");
+  // labels never enter the MW axis band
+  for (const l of sc.layout.labels) assert.ok(l.box.y >= panel.y - 0.6, "label inside the axis band");
+  // disabled, or not one-to-one -> no axis
+  S.doc.calibration.mw_axis = false;
+  text = svg.toSVG(scene.build(S.doc, model.compute(S.doc, S.ds), { mode: "export" }), {});
+  assert.doesNotMatch(text, /MW \(kDa\)/);
+  S.doc.calibration.mw_axis = true;
+  const st = S.doc.calibration.standards;
+  const tmp = st[0].time; st[0].time = st[2].time; st[2].time = tmp; S.doc.calibration.degree = 3;
+  res = model.compute(S.doc, S.ds);
+  if (!res.calibration.fit.monotonic) assert.doesNotMatch(svg.toSVG(scene.build(S.doc, res, { mode: "export" }), {}), /MW \(kDa\)/);
+});

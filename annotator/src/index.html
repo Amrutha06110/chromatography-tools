@@ -52,10 +52,26 @@
       <div class="row"><label for="view-link">Link traces</label><span class="pair"><input id="view-link" type="checkbox"><span class="sub">bound edits apply to the nearest peak in every trace</span></span></div>
     </details>
 
+    <details id="sec-cal"><summary>MW calibration</summary>
+      <div class="row"><label for="cal-on">Calibrate</label><span class="pair"><input id="cal-on" type="checkbox"><span class="sub">MW from protein standards</span></span></div>
+      <div id="cal-body">
+        <div class="row"><label for="cal-trace">Standards run</label><select id="cal-trace"></select></div>
+        <div class="row"><label for="cal-kit">Standards</label><select id="cal-kit"></select></div>
+        <div class="row"><label for="cal-degree">Fit</label><select id="cal-degree"><option value="1">Linear</option><option value="2">Quadratic</option><option value="3">Cubic</option></select></div>
+        <div class="btnrow"><button type="button" class="btn small" id="cal-auto" title="Largest peaks of the standards run, in elution order, to standards in decreasing MW">Auto-assign</button><button type="button" class="btn small" id="cal-clear">Clear</button><button type="button" class="btn small" id="cal-add" title="Add a row (switches to a custom list you can edit)">Add standard</button></div>
+        <table class="cal" id="cal-table"><thead><tr><th title="Use in fit">Use</th><th>Standard</th><th>Peak (min)</th><th class="num" title="Fitted vs true MW">Dev %</th><th></th></tr></thead><tbody></tbody></table>
+        <figure class="calfig"><svg id="cal-plot" role="img" aria-label="Calibration curve: log MW against retention time"></svg><figcaption id="cal-eq"></figcaption></figure>
+        <div class="row"><label for="cal-axis">MW axis</label><span class="pair"><input id="cal-axis" type="checkbox"><span class="sub">on top of the figure</span></span></div>
+        <div class="btnrow"><button type="button" class="btn small" id="cal-csv">Calibration CSV</button></div>
+        <p class="hint">Peaks outside the standards' retention range are extrapolated and marked <b>*</b>. Label fields: <code>{mw:.0f}</code> <code>{mw_flag}</code> <code>{std}</code>.</p>
+      </div>
+    </details>
+
     <details open><summary>Labels</summary>
       <div class="row"><label for="lab-show">Show</label><input id="lab-show" type="checkbox"></div>
       <div class="row"><label for="lab-template">Template</label><input id="lab-template" type="text" spellcheck="false"></div>
-      <p class="hint">Fields: <code>{rt:.2f}</code> <code>{area_pct:.1f}</code> <code>{area:.3g}</code> <code>{height:.3f}</code> <code>{name}</code> <code>{trace}</code> <code>{n}</code>; <code>\n</code> = new line.</p>
+      <div class="row"><label for="lab-preset">Presets</label><select id="lab-preset"><option value="">Choose…</option><option value="t={rt:.2f}, {area_pct:.1f}%">Time, area %</option><option value="{mw:.0f} kDa{mw_flag}, {area_pct:.1f}%">MW, area %</option><option value="t={rt:.2f}, {mw:.0f} kDa{mw_flag}">Time, MW</option><option value="{name}">Name</option><option value="{std}">Standard name</option></select></div>
+      <p class="hint">Fields: <code>{rt:.2f}</code> <code>{area_pct:.1f}</code> <code>{area:.3g}</code> <code>{height:.3f}</code> <code>{name}</code> <code>{trace}</code> <code>{n}</code> <code>{mw:.0f}</code> <code>{mw_flag}</code> <code>{std}</code>; <code>\n</code> = new line.</p>
       <div class="row"><label for="lab-size">Size</label><span class="pair"><input id="lab-size" type="number" min="4" max="24" step="0.5" placeholder="= font"><i>pt</i></span></div>
       <div class="row"><label for="lab-leader">Leader lines</label><select id="lab-leader"><option value="auto">When moved</option><option value="always">Always</option><option value="never">Never</option></select></div>
     </details>
@@ -130,7 +146,7 @@
         <button type="button" class="btn small right" id="btn-csv" title="Peak table as CSV (same numbers as the figure)">Summary CSV</button>
       </div>
       <div class="tabpane" id="pane-peaks"><div class="scroll"><table class="peaks" id="peak-table">
-        <thead><tr><th>Trace</th><th class="num">#</th><th>Name</th><th class="num">RT (min)</th><th class="num">Start</th><th class="num">End</th><th class="num">Height</th><th class="num">Area</th><th class="num">Area %</th><th>Baseline</th><th>Label override</th><th></th></tr></thead>
+        <thead><tr><th>Trace</th><th class="num">#</th><th>Name</th><th class="num">RT (min)</th><th class="num">Start</th><th class="num">End</th><th class="num">Height</th><th class="num">Area</th><th class="num">Area %</th><th class="num" id="th-mw" hidden>MW (kDa)</th><th>Baseline</th><th>Label override</th><th></th></tr></thead>
         <tbody></tbody></table></div></div>
       <div class="tabpane" id="pane-notices" hidden><ul class="notices" id="notice-list"></ul></div>
     </section>

@@ -122,6 +122,28 @@
     return o(A, B, C) * o(A, B, D) < 0 && o(C, D, A) * o(C, D, B) < 0;
   }
 
+  // MW axis ticks: 1-2-5 per decade (minor 3,4,6-9), placed by inverting the
+  // calibration; only inside the standards' range and the visible x range.
+  function mwTicks(fit, xr) {
+    const t0 = Math.max(fit.tMin, xr[0]), t1 = Math.min(fit.tMax, xr[1]);
+    if (!(t1 > t0)) return [];
+    const hiMW = fit.mw(t0), loMW = fit.mw(t1);
+    const out = [];
+    for (let e = Math.floor(Math.log10(loMW)) - 1; e <= Math.ceil(Math.log10(hiMW)); e++) {
+      for (let m = 1; m <= 9; m++) {
+        const mw = m * Math.pow(10, e);
+        if (mw < loMW * (1 - 1e-12) || mw > hiMW * (1 + 1e-12)) continue;
+        const t = fit.timeFor(mw);
+        if (t == null || t < xr[0] || t > xr[1]) continue;
+        out.push({ mw: mw, t: t, major: m === 1 || m === 2 || m === 5 });
+      }
+    }
+    // left to right; decades first so they win label space over 2s and 5s
+    out.sort(function (a, b) { return a.t - b.t; });
+    return out;
+  }
+  function mwText(mw) { return mw >= 1 ? String(Math.round(mw)) : String(+mw.toPrecision(2)); }
+
   // ------------------------------------------------------------ transforms
   function yTransforms(doc, results, traces) {
     const v = doc.view;
@@ -234,7 +256,11 @@
     const yTitleW = yTitle ? fs * 1.25 : 0;
     const left0 = pad + yTitleW + tickLen + fs * 0.35;
     const bottom = pad + (xTitle ? fs * 1.35 : 0) + capH + tickLen + fs * 0.45;
-    const top = pad + (stacked ? 0 : fs * 0.2);
+    // optional MW axis along the top (calibrated range only, one-to-one fits)
+    const calFit = results.calibration && results.calibration.fit;
+    const mwAxis = !!(doc.calibration && doc.calibration.enabled && doc.calibration.mw_axis && calFit && calFit.monotonic);
+    const mwBand = mwAxis ? fs * 1.35 + capH + tickLen + fs * 0.3 : 0;
+    const top = pad + (stacked ? 0 : fs * 0.2) + mwBand;
     let right = pad + fs * 0.8 + (legOutside && legW ? legW + fs * 0.6 : 0);
     // y tick label width (estimate with a provisional plot height)
     const gap = stacked ? fs * 0.9 : 0;
@@ -365,6 +391,30 @@
         if (Y < py - 0.01 || Y > py + PH + 0.01) continue;
         axis.push({ type: "path", pts: [left - tickLen, r3(Y), left, r3(Y)], stroke: INK, strokeWidth: aw });
         axis.push(textItem(left - tickLen - fs * 0.3, Y + capH / 2, tickText(v, yTk.decimals, ylog), fs, face, { anchor: "end" }));
+      }
+      if (gi === 0 && mwAxis) {
+        if (!st.box) axis.push({ type: "path", pts: [left, py, left + PW, py], stroke: INK, strokeWidth: aw, cap: "square" });
+        const ticks = mwTicks(calFit, xr);
+        for (const tk of ticks) {
+          const X = xToPt(tk.t);
+          axis.push({ type: "path", pts: [r3(X), py, r3(X), py - tickLen * (tk.major ? 1 : 0.55)], stroke: INK, strokeWidth: aw });
+        }
+        // labels: decades first, then 5s, then 2s, each only where it fits
+        const boxes = [];
+        const isDecade = function (mw) { return Math.abs(Math.log10(mw) - Math.round(Math.log10(mw))) < 1e-9; };
+        const order = ticks.filter(function (tk) { return tk.major; }).sort(function (a, b) {
+          const ra = isDecade(a.mw) ? 0 : String(a.mw)[0] === "5" ? 1 : 2, rb = isDecade(b.mw) ? 0 : String(b.mw)[0] === "5" ? 1 : 2;
+          return ra - rb || a.t - b.t;
+        });
+        for (const tk of order) {
+          const X = xToPt(tk.t), txt = mwText(tk.mw), w2 = fonts.measure(txt, fs, face) / 2;
+          if (X - w2 < 0 || X + w2 > W) continue;
+          if (boxes.some(function (b) { return X - w2 < b[1] + fs * 0.5 && X + w2 > b[0] - fs * 0.5; })) continue;
+          boxes.push([X - w2, X + w2]);
+          axis.push(textItem(X, py - tickLen - fs * 0.3, txt, fs, face, { anchor: "middle" }));
+        }
+        axis.push(textItem(left + PW / 2, pad + capH, "MW (kDa)", fs, face, { anchor: "middle" }));
+        placedBoxes.push({ x: 0, y: 0, w: W, h: py - 0.5 });
       }
       if (gi === groups.length - 1) {
         for (const v of xTicks.ticks) {
