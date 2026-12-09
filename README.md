@@ -100,6 +100,85 @@ Available formats:
 
 with adjustable size.
 
+## Chromatogram Annotator (figure tool)
+
+`annotator/annotator.html` is a single self-contained page for annotating chromatograms and
+exporting publication figures. It uses the same detection and integration as the app (ported to
+JavaScript and checked against `chromatography/core.py` to 1e-9), but you edit the figure directly:
+drag integration bounds, drag labels, add annotations, undo, and export at journal sizes.
+
+### Run it offline
+
+Double-click `annotator/annotator.html` (developed and tested in Chrome; other current browsers should work). Nothing is installed
+and nothing is uploaded: files are read in the browser. The page opens with the two test
+chromatograms so you can try it at once; **Open files**, **Open folder** (scans for `*DAD1A*.csv`
+and names traces by AB number, like the app) or drag files/folders onto the page.
+
+A first figure:
+1. Open a folder or drop CSVs. Tune **Detection** (min height, prominence, distance, window,
+   polyorder, detect on smoothed/raw) and **Integration** (baseline none / drop / linear / manual).
+2. Drag the orange bound handles of the selected peak (they snap to samples; area % updates live).
+   Double-click to add a peak, Delete to remove, R to reset. `B` gives the app's click-to-set-bound
+   tool, with "link traces".
+3. Drag labels where you want them; edit names, labels and baselines in the **Peaks** table.
+4. **Export figure**: pick PNG, TIFF, SVG or PDF, a journal preset (85 / 114 / 180 mm) or a size
+   in mm/in, and DPI. The preview is the file. **Summary CSV** exports the numbers on the figure.
+5. **Save session** writes a `.hplc.json` you can reload later (or render headlessly).
+
+Keys: wheel zooms time (shift: intensity), drag pans, shift-drag box-zooms, `0` resets zoom,
+tools `V` select, `B` set bound, `P` add peak, `T` text, `A` arrow, `K` bracket, `L` line, `G` region, Cmd/Ctrl-Z / Shift-Cmd/Ctrl-Z undo/redo.
+
+### Use it as a Claude artifact
+
+The same page is published as a private Claude artifact (link in the PR / final report). It
+behaves the same; downloads go through the artifact's download prompt, and there is no
+local-file access beyond the files you choose. Save a session file to keep your work: the
+artifact does not rely on browser storage.
+
+### Session format
+
+JSON, schema `hplc-annotator/session` version 1 (full description in `docs/SPEC.md` §5):
+detection and integration settings, traces (file name, path, **sha256**, and by default the CSV
+text itself so the session is self-contained), per-peak records with **stable IDs and bounds in
+minutes** (never sample indices), labels, annotations, view, style and figure size. After
+re-detection, edits re-attach to the nearest peak; an edit that no longer matches is kept and
+shown under **Notices**, never silently dropped. Every export carries the same provenance
+(files + hashes, parameters, edits, app version): SVG `<metadata>`, PDF Info, PNG iTXt,
+TIFF ImageDescription.
+
+### Headless batch export
+
+```bash
+python annotator/cli.py --session run.hplc.json --out figs/                 # all formats
+python annotator/cli.py --files a.csv b.csv --set figure.width_mm=85 --formats tiff,pdf --out figs/
+```
+
+Needs Node ≥ 22; PNG/TIFF also need Chrome/Chromium (or `CHROME_PATH`). Every peak is re-checked
+against `chromatography/core.py`; a mismatch fails the run. `--data-dir` finds CSVs that a session
+does not embed (matched by sha256).
+
+Developers: sources are in `annotator/src/`; rebuild the page with `node annotator/build.mjs`;
+JS tests with `node --test annotator/tests`.
+
+### Limitations
+
+- **Fonts are not embedded.** SVG names Helvetica/Arial (or Times) and PDF uses the standard-14
+  Helvetica/Times, so the viewer supplies the font. Layout is measured with Adobe's Helvetica/Times
+  metrics; a substitute with different widths can shift text slightly. If a journal requires
+  embedded fonts, open the PDF/SVG in Illustrator/Inkscape and convert text to outlines, or use
+  the TIFF/PNG.
+- In PDF, characters outside Windows-1252 (e.g. Greek letters other than µ) print as `?`;
+  SVG and raster keep them.
+- PNG/TIFF are rendered by the browser, so they depend on its fonts and anti-aliasing; sizes and
+  DPI tags are exact.
+- Savitzky–Golay output is bit-identical to scipy for the technique defaults; some larger
+  windows (e.g. 21/4, 31/5) agree to ~1e-15 rather than bitwise, which can only matter for exactly
+  tied samples on a flat signal.
+- Not included: vendor binary formats (.D, .rdf), digitising chromatogram images, compound
+  identification, system suitability, multi-wavelength overlays from one run, a visual
+  baseline-point editor (manual baseline points are typed in the Peaks table as `t,v; t,v`), and
+  axis break marks.
+
 ## Testing
 
 Run automated tests:
@@ -122,6 +201,7 @@ Expected output includes checks for:
 ```
 chromatography_tools/
 ├── app.py                        # Streamlit web application
+├── annotator/                    # Chromatogram Annotator (single-page figure tool + CLI)
 ├── chromatography/
 │   ├── __init__.py               # Package exports
 │   └── core.py                   # OOP class hierarchy

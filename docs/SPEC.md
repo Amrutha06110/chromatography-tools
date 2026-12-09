@@ -179,23 +179,25 @@ Saving files: `<a download>` offline; inside an artifact through the `downloads`
 
 ## 7. Headless CLI
 
-`python -m annotator.cli session.json --data-dir DIR --out OUT [--formats png,tiff,svg,pdf,csv]`
+`python annotator/cli.py --session S.json [--data-dir DIR] --out OUT [--formats png,tiff,svg,pdf,csv] [--set path=value ...]`
+(or `--files a.csv b.csv` for default settings).
 
-1. Loads the session, finds each trace's CSV (embedded text, or `--data-dir` by path/name) and
-   checks sha256.
-2. Recomputes every peak with `chromatography.core` (the oracle) using the session's parameters and
-   records.
-3. Runs `node annotator/tools/render.mjs`, which uses the same `model/scene/svg/pdf` modules to
-   write SVG, PDF and the summary CSV, and, when Google Chrome/Chromium is found, opens
-   `annotator.html` headless over CDP to write PNG and TIFF through the browser's own export path.
-4. Compares the Python and JS peak tables (count, indices exact, areas 1e-9 relative) and fails
-   loudly on any difference.
+1. Runs `node annotator/tools/render.mjs`, which loads the session, finds each trace's CSV (embedded
+   text, or a file under `--data-dir` with the same name/path **and** sha256), and uses the same
+   `model/scene/svg/pdf` modules as the page to write SVG, PDF and the summary CSV. When
+   Chrome/Chromium is found (or `CHROME_PATH`), it opens `annotator.html` headless over CDP, loads
+   the session, asserts the browser computes the same peaks as Node, and writes PNG and TIFF through
+   the page's own export path.
+2. Oracle check in Python: every auto peak's apex/start/end must equal `chromatography.core`
+   detection with the session's parameters, and every peak (auto, edited or manual) is
+   re-integrated by `BaseChromatogram.integrate_peaks` from the JS bounds and baseline; area and
+   area % must agree to 1e-9 relative. Any difference exits with status 2.
 
 ## 8. Test plan
 
 | Invariant | Test |
 |---|---|
-| 1 Parity | `tools/make_golden.py` writes golden JSON for both test CSVs × {core default, app default 10 %, GC/SEC/IC presets, detect on raw, prominence/distance variants, manual bounds incl. removal} plus synthetic edge signals; `tests/parity.test.js` compares counts, apex/bound indices (exact), areas and area % (1e-9 rel.), SG output (1e-9). `tests/test_golden_fresh.py` re-runs the generator and fails if goldens are stale. |
+| 1 Parity | `tools/make_golden.py` writes golden JSON for both test CSVs × {core default, app default 10 %, GC/SEC/IC presets, detect on raw, prominence/distance variants, manual bounds incl. removal} plus synthetic edge signals; `tests/parity.test.js` compares counts, apex/bound indices (exact), areas and area % (1e-9 rel.), SG output (1e-9). `tests/test_export_qa.py::test_golden_parity_data_is_fresh` re-runs the generator with `--check`. |
 | 2 One source | `tests/export.test.js` builds the SVG and summary CSV from one result and checks each label text in the SVG equals the CSV's `label` column and its formatted `rt`/`area_pct`. |
 | 3 Time-unit bounds | `tests/model.test.js`: edit bounds, change detection params and back, save/load JSON, bounds and areas identical; lost record → notice. |
 | 4 Full resolution | export SVG of a > 500 k point synthetic trace; min y in the path equals the true data maximum mapped to pt. |
