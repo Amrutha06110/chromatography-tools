@@ -15,7 +15,7 @@
   "use strict";
 
   const APP = "HPLC Chromatogram Annotator";
-  const APP_VERSION = "1.0.0";
+  const APP_VERSION = "1.1.0";
   const SCHEMA = "hplc-annotator/session";
   const SCHEMA_VERSION = 1;
 
@@ -34,6 +34,23 @@
     grey: ["#000000", "#555555", "#888888", "#aaaaaa", "#333333", "#777777"],
   };
   const PALETTE_NAMES = { viridis: "Viridis (as Streamlit app)", okabe: "Okabe-Ito (colour-blind safe)", tol: "Tol bright (colour-blind safe)", grey: "Greyscale" };
+
+  // Protein standard mixes for SEC MW calibration (mirror of core.py
+  // MW_STANDARD_KITS; a parity test keeps them equal). MW in kDa.
+  const STANDARD_KITS = {
+    "biorad-gfs": { title: "Bio-Rad gel filtration standard", standards: [
+      ["Thyroglobulin (bovine)", 670.0], ["\u03b3-globulin (bovine)", 158.0], ["Ovalbumin (chicken)", 44.0],
+      ["Myoglobin (horse)", 17.0], ["Vitamin B12", 1.35]] },
+  };
+
+  function defaultCalibration() {
+    return { enabled: false, kit: "biorad-gfs", trace: null, degree: 1, mw_axis: false, standards: kitStandards("biorad-gfs") };
+  }
+  /** Standards rows for a kit: {id, name, mw_kda, time (assigned apex, min), use}. */
+  function kitStandards(kit) {
+    const K = STANDARD_KITS[kit];
+    return K ? K.standards.map(function (s, i) { return { id: "std_" + (i + 1), name: s[0], mw_kda: s[1], time: null, use: true }; }) : [];
+  }
 
   function palette(name, n) {
     const P = PALETTES[name] || PALETTES.viridis;
@@ -55,6 +72,7 @@
       traces: [],
       labels: { show: true, template: "t={rt:.2f}, {area_pct:.1f}%", leader: "auto", size: null },
       annotations: [],
+      calibration: defaultCalibration(),
       view: { mode: "overlay", x: null, y: null, normalize: "raw", norm_peak: null, offset_pct: 0, link_traces: false, show_regions: true, show_bounds: false },
       style: { palette: "viridis", font: "sans", font_size: 8, line_width: 1, axis_width: 0.75, x_label: null, y_label: null, grid: false, y_scale: "linear", legend: "top-right", ticks_x: null, ticks_y: null, box: false },
       figure: { width_mm: 180, height_mm: 110, preset: "double", unit: "mm", dpi: 600, format: "png", background: "white", embed_data: true },
@@ -75,6 +93,12 @@
       return Object.assign({ id: t.id, file: {}, nickname: "", visible: true, color: null, peaks: [] }, t, { peaks: (t.peaks || []).map(normalizeRecord) });
     });
     d.annotations = raw.annotations || [];
+    if (raw.calibration) {
+      Object.assign(d.calibration, raw.calibration);
+      d.calibration.standards = (raw.calibration.standards || []).map(function (st, i) {
+        return Object.assign({ id: "std_" + (i + 1), name: "", mw_kda: null, time: null, use: true }, st);
+      });
+    }
     d.next_id = raw.next_id || 1;
     d.saved_at = raw.saved_at || null;
     return d;
@@ -227,12 +251,130 @@
         pk.traceLabel = R.label;
         pk.edited = !!(r && (r.left_time != null || r.right_time != null || r.baseline || r.manual));
         pk.labelTemplate = (r && r.label != null && r.label !== "") ? r.label : doc.labels.template;
-        pk.labelText = format.template(pk.labelTemplate, format.peakFields(pk));
+        pk.mw = null; pk.mwExtrapolated = false; pk.standard = null;
       });
       R.peaks = kept;
     });
+    out.calibration = calibrate(doc, out);
+    if (out.calibration) out.notices.push.apply(out.notices, out.calibration.notices);
+    for (const R of out.traces) for (const pk of R.peaks) pk.labelText = format.template(pk.labelTemplate, format.peakFields(pk));
     out.provenance = provenance(doc, out);
     return out;
+  }
+
+  // ------------------------------------------------------------ MW calibration
+  function stdTolerance(R) {
+    const t = R.dataset.time, n = t.length;
+    const span = n > 1 ? t[n - 1] - t[0] : 1;
+    return Math.max(0.01 * span, n > 1 ? 3 * span / (n - 1) : 0);
+  }
+
+  /**
+   * Resolve standard assignments against the standards trace (re-attaching by
+   * time, like peak records), fit log10(MW) vs retention time, and set
+   * pk.mw / pk.mwExtrapolated on every peak. Returns null when disabled.
+   */
+  function calibrate(doc, results) {
+    const C = doc.calibration;
+    if (!C || !C.enabled) return null;
+    const res = { fit: null, standards: [], notices: [], traceId: C.trace || null, error: null };
+    const note = function (level, text, extra) { res.notices.push(Object.assign({ level: level, text: "Calibration: " + text }, extra || {})); };
+    const R = C.trace ? results.traces.find(function (x) { return x.id === C.trace; }) : null;
+    const live = R && R.dataset;
+    if (C.trace && !R) note("warn", "the standards trace was removed; using the stored standard times.");
+    else if (R && !live) note("warn", "the standards run is not loaded; using the stored standard times.");
+    const used = {};
+    for (const st of C.standards) {
+      const row = { id: st.id, name: st.name, mw_kda: st.mw_kda, use: st.use !== false, storedTime: st.time, time: null, peakId: null, status: "unassigned" };
+      res.standards.push(row);
+      if (st.time == null) continue;
+      if (live) {
+        const tol = stdTolerance(R);
+        let best = null;
+        for (const pk of R.peaks) { const d = Math.abs(pk.time - st.time); if (d <= tol && (!best || d < Math.abs(best.time - st.time))) best = pk; }
+        if (best) {
+          row.time = best.time; row.peakId = best.id; row.status = "assigned";
+          if (used[best.id]) note("warn", st.name + " and " + used[best.id] + " are assigned to the same peak (" + format.fixed(best.time, 2) + " min).");
+          used[best.id] = st.name;
+          best.standard = st.name;
+        } else {
+          row.time = st.time; row.status = "lost";
+          note("warn", "no peak near " + format.fixed(st.time, 2) + " min for " + st.name + " any more (using the stored time; reassign or clear it).", { kind: "std-lost", stdId: st.id });
+        }
+      } else { row.time = st.time; row.status = "stored"; }
+    }
+    const pts = res.standards.filter(function (r) { return r.use && r.time != null && r.mw_kda > 0; });
+    if (!pts.length) { note("info", "assign standard peaks to fit the curve."); return res; }
+    try {
+      res.fit = core.fitCalibration(pts.map(function (r) { return r.time; }), pts.map(function (r) { return Number(r.mw_kda); }), Number(C.degree) || 1);
+    } catch (e) {
+      res.error = e.message;
+      note("warn", e.message + ".");
+      return res;
+    }
+    pts.forEach(function (r, i) { r.residualPct = res.fit.residualPct[i]; r.fittedMW = res.fit.mw(r.time); });
+    const byTime = pts.slice().sort(function (a, b) { return a.time - b.time; });
+    for (let i = 1; i < byTime.length; i++) {
+      if (byTime[i].mw_kda > byTime[i - 1].mw_kda) { note("warn", byTime[i].name + " elutes after the smaller " + byTime[i - 1].name + "; check the assignments."); break; }
+    }
+    if (!res.fit.monotonic) note("warn", "the fitted curve is not one-to-one between MW and time over the standards' range; check assignments or use a lower degree.");
+    if (res.fit.dof === 0) note("info", "the curve passes exactly through every standard (no degrees of freedom), so R\u00b2 says nothing about fit quality.");
+    for (const T of results.traces) for (const pk of T.peaks) {
+      pk.mw = res.fit.mw(pk.time);
+      pk.mwExtrapolated = res.fit.extrapolated(pk.time);
+    }
+    return res;
+  }
+
+  /**
+   * Auto-assign: the N largest-area peaks of the standards trace (N = number
+   * of standards in use), in elution order, go to the standards in order of
+   * decreasing MW. Writes times into doc.calibration.standards.
+   */
+  function autoAssignStandards(doc, results) {
+    const C = doc.calibration;
+    const R = results.traces.find(function (x) { return x.id === C.trace; });
+    if (!R || !R.dataset) return { assigned: 0, text: "Choose the standards run first." };
+    const stds = C.standards.filter(function (st) { return st.use !== false && st.mw_kda > 0; })
+      .sort(function (a, b) { return b.mw_kda - a.mw_kda; });
+    const peaks = R.peaks.slice().sort(function (a, b) { return b.area - a.area; }).slice(0, stds.length)
+      .sort(function (a, b) { return a.time - b.time; });
+    for (const st of C.standards) st.time = null;
+    peaks.forEach(function (pk, i) { stds[i].time = pk.time; });
+    const short = stds.length - peaks.length;
+    return { assigned: peaks.length, text: "Assigned " + peaks.length + " of " + stds.length + " standards by elution order" + (short > 0 ? "; the " + short + " smallest are unassigned (only " + peaks.length + " peaks found)." : ".") };
+  }
+
+  /** Calibration table CSV (standards, then fit parameters). */
+  function calibrationCSV(doc, results) {
+    const cal = results.calibration;
+    const rows = [["standard", "mw_kda", "used", "rt_min", "fitted_mw_kda", "residual_pct", "status"].join(",")];
+    if (!cal) return rows.join("\n") + "\n";
+    for (const r of cal.standards) rows.push([r.name, r.mw_kda, r.use ? "1" : "0", r.time, r.fittedMW, r.residualPct, r.status].map(format.csvCell).join(","));
+    rows.push("");
+    rows.push("parameter,value");
+    const f = cal.fit;
+    const kit = STANDARD_KITS[doc.calibration.kit];
+    const params = [["model", "log10(MW/kDa) = polynomial in retention time (min)"], ["degree", String(Number(doc.calibration.degree) || 1)],
+      ["kit", kit ? kit.title : "custom"], ["standards_trace", cal.traceId || ""]];
+    if (f) {
+      f.coefficients.forEach(function (c, i) { params.push(["coef_t^" + (f.degree - i), c]); });
+      params.push(["r2", f.r2], ["rt_min_calibrated", f.tMin], ["rt_max_calibrated", f.tMax], ["monotonic", f.monotonic ? "1" : "0"]);
+    } else params.push(["error", cal.error || "not enough standards assigned"]);
+    for (const p of params) rows.push(p.map(format.csvCell).join(","));
+    return rows.join("\n") + "\n";
+  }
+
+  /** Human-readable equation, e.g. "log10 MW = 5.123 - 0.2410 t". */
+  function calibrationEquation(fit) {
+    if (!fit) return "";
+    const k = fit.coefficients, d = fit.degree;
+    let s = "log\u2081\u2080 MW = " + format.general(k[d], 5);
+    for (let p = 1; p <= d; p++) {
+      const c = k[d - p];
+      s += (c < 0 ? " \u2212 " : " + ") + format.general(Math.abs(c), 5) + "\u00b7t" + (p === 2 ? "\u00b2" : p === 3 ? "\u00b3" : "");
+    }
+    return s;
   }
 
   // ------------------------------------------------------------ edits
@@ -317,6 +459,19 @@
         });
       }),
       label_template: doc.labels.template,
+      calibration: calProvenance(doc, results),
+    };
+  }
+
+  function calProvenance(doc, results) {
+    const cal = results && results.calibration;
+    if (!cal) return null;
+    const kit = STANDARD_KITS[doc.calibration.kit];
+    return {
+      model: "log10(MW/kDa) polynomial in retention time", degree: Number(doc.calibration.degree) || 1, kit: kit ? kit.title : "custom",
+      standards_trace: cal.traceId, standards: cal.standards.map(function (r) { return { name: r.name, mw_kda: r.mw_kda, rt_min: r.time, used: r.use, status: r.status }; }),
+      coefficients: cal.fit ? cal.fit.coefficients : null, r2: cal.fit ? cal.fit.r2 : null,
+      rt_range: cal.fit ? [cal.fit.tMin, cal.fit.tMax] : null, error: cal.error,
     };
   }
 
@@ -329,10 +484,13 @@
       "Integration: " + prov.integration.method + ", default baseline " + prov.integration.default_baseline,
       "Bound overrides: " + (prov.overrides.length ? prov.overrides.map(function (o) { return o.trace + "/" + o.peak + " [" + (o.left_time == null ? "auto" : o.left_time) + ", " + (o.right_time == null ? "auto" : o.right_time) + "]" + (o.baseline ? " " + o.baseline : "") + (o.manual ? " manual" : "") + (o.removed ? " removed" : ""); }).join("; ") : "none"),
     ];
+    const c = prov.calibration;
+    if (c) lines.push("MW calibration: " + c.kit + ", degree " + c.degree + ", " + c.standards.filter(function (s) { return s.used && s.rt_min != null; }).map(function (s) { return s.name + " " + s.mw_kda + " kDa @ " + format.fixed(s.rt_min, 3); }).join("; ") +
+      (c.r2 != null ? ", R\u00b2 " + format.fixed(c.r2, 5) + ", calibrated " + format.fixed(c.rt_range[0], 2) + "\u2013" + format.fixed(c.rt_range[1], 2) + " min" : ", no fit (" + (c.error || "not enough standards") + ")"));
     return lines.join("\n");
   }
 
-  const CSV_COLUMNS = ["trace", "nickname", "file", "sha256", "peak", "peak_id", "name", "rt_min", "start_min", "end_min", "height", "area", "area_pct", "baseline", "edited", "manual", "label"];
+  const CSV_COLUMNS = ["trace", "nickname", "file", "sha256", "peak", "peak_id", "name", "rt_min", "start_min", "end_min", "height", "area", "area_pct", "baseline", "edited", "manual", "label", "mw_kda", "mw_extrapolated", "standard"];
 
   /** Long-format summary CSV: one row per retained peak, from the Peak objects. */
   function summaryCSV(doc, results) {
@@ -340,11 +498,11 @@
     for (const R of results.traces) {
       const tr = findTrace(doc, R.id);
       if (!R.peaks.length) {
-        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, "", "", "", "", "", "", "", "", "", "", "", "", ""].map(format.csvCell).join(","));
+        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""].map(format.csvCell).join(","));
         continue;
       }
       for (const pk of R.peaks) {
-        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, String(pk.number), pk.id, pk.name, pk.time, pk.startTime, pk.endTime, pk.height, pk.area, pk.areaPct, pk.baselineMethod, pk.edited ? "1" : "0", pk.manual ? "1" : "0", pk.labelText].map(format.csvCell).join(","));
+        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, String(pk.number), pk.id, pk.name, pk.time, pk.startTime, pk.endTime, pk.height, pk.area, pk.areaPct, pk.baselineMethod, pk.edited ? "1" : "0", pk.manual ? "1" : "0", pk.labelText, pk.mw, pk.mw == null ? "" : (pk.mwExtrapolated ? "1" : "0"), pk.standard || ""].map(format.csvCell).join(","));
       }
     }
     return rows.join("\n") + "\n";
@@ -405,5 +563,7 @@
     resetPeak: resetPeak, removePeak: removePeak, uniqueLabels: uniqueLabels,
     provenance: provenance, provenanceText: provenanceText, CSV_COLUMNS: CSV_COLUMNS,
     summaryCSV: summaryCSV, summaryWideCSV: summaryWideCSV, serialize: serialize, deserialize: deserialize,
+    STANDARD_KITS: STANDARD_KITS, kitStandards: kitStandards, defaultCalibration: defaultCalibration,
+    calibrate: calibrate, autoAssignStandards: autoAssignStandards, calibrationCSV: calibrationCSV, calibrationEquation: calibrationEquation,
   };
 });

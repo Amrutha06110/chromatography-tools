@@ -38,6 +38,7 @@ from chromatography.core import (  # noqa: E402
     IonChromatogram,
     Peak,
     SECChromatogram,
+    fit_mw_calibration,
 )
 
 RENDER = ROOT / "annotator" / "tools" / "render.mjs"
@@ -126,6 +127,34 @@ def oracle_check(peaks_json: dict, traces: list[dict]) -> list[str]:
                 problems.append(f"{name}: peak {js['id']} area {js['area']!r} != core.py {py.area!r}")
             if not _close(js["area_pct"], py.rel_area_pct):
                 problems.append(f"{name}: peak {js['id']} area% {js['area_pct']!r} != core.py {py.rel_area_pct!r}")
+    problems += mw_check(peaks_json)
+    return problems
+
+
+def mw_check(peaks_json: dict) -> list[str]:
+    """Re-fit the MW calibration with core.py and compare every peak's MW."""
+    cal = peaks_json.get("calibration")
+    if not cal:
+        return []
+    problems: list[str] = []
+    stds = cal["standards"]
+    try:
+        ref = fit_mw_calibration([s["rt_min"] for s in stds], [s["mw_kda"] for s in stds], cal["degree"])
+    except ValueError as exc:
+        if cal["fit"] is not None:
+            problems.append(f"calibration: core.py refuses the fit ({exc}) but JS fitted one")
+        return problems
+    if cal["fit"] is None:
+        return ["calibration: core.py fits the standards but JS did not"]
+    if not _close(cal["fit"]["r2"], ref.r2):
+        problems.append(f"calibration: R2 {cal['fit']['r2']!r} != core.py {ref.r2!r}")
+    for tr in peaks_json["traces"]:
+        for p in tr["peaks"]:
+            want = float(ref(p["time"]))
+            if p.get("mw_kda") is None or not _close(p["mw_kda"], want):
+                problems.append(f"{tr['label']}: peak {p['id']} MW {p.get('mw_kda')!r} != core.py {want!r}")
+            elif bool(p["mw_extrapolated"]) != bool(ref.extrapolated(p["time"])):
+                problems.append(f"{tr['label']}: peak {p['id']} extrapolation flag differs from core.py")
     return problems
 
 
@@ -157,7 +186,8 @@ def main(argv: list[str] | None = None) -> int:
                 status = 2
             else:
                 n = sum(len(t["peaks"]) for t in peaks["traces"])
-                print(f"oracle check: {n} peaks match chromatography/core.py (rel tol {REL_TOL:g})")
+                extra = " incl. MW calibration" if peaks.get("calibration") else ""
+                print(f"oracle check: {n} peaks match chromatography/core.py{extra} (rel tol {REL_TOL:g})")
     if not args.keep_internal:
         for f in ("_peaks.json", "_session.json"):
             (args.out / f).unlink(missing_ok=True)

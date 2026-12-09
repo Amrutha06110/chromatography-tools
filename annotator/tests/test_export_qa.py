@@ -204,6 +204,73 @@ def test_csv_numbers_round_trip(default_out):
         assert abs(pct - 100) < 1e-9
 
 
+# ---------------------------------------------------------------- MW calibration
+
+SEC_SESSION_JS = r"""
+const M = require(process.argv[1] + "/annotator/src/model.js");
+const t = Array.from({length: 6251}, (_, i) => +(i * 0.004).toFixed(4));
+const g = (x, mu, s, a) => a * Math.exp(-((x - mu) ** 2) / (2 * s * s));
+const std = t.map(x => 0.3 + g(x, 8.62, .22, 38) + g(x, 11.35, .25, 62) + g(x, 13.45, .24, 55) + g(x, 15.02, .22, 47) + g(x, 18.9, .2, 30));
+const smp = t.map(x => 0.4 + g(x, 10.6, .3, 6) + g(x, 12.95, .28, 85) + g(x, 19.8, .25, 4));
+const doc = M.defaultDoc();
+doc.detection.min_height_pct = 3; doc.view.mode = "stacked";
+doc.labels.template = "{mw:.0f} kDa{mw_flag}, {area_pct:.1f}%";
+Object.assign(doc.figure, {width_mm: 85, height_mm: 90, dpi: 600, name: "sec"});
+const ds = {};
+for (const [name, y, nick] of [["BioRad_std_DAD1A.csv", std, "Bio-Rad std"], ["AB734_SEC_DAD1A.csv", smp, "AB734"]]) {
+  const d = M.makeDataset(new TextEncoder().encode(t.map((x, i) => x + "," + y[i].toFixed(5)).join("\n")), name, name);
+  ds[M.addTrace(doc, d, nick)] = d;
+}
+Object.assign(doc.calibration, {enabled: true, trace: doc.traces[0].id, mw_axis: true});
+M.autoAssignStandards(doc, M.compute(doc, ds));
+process.stdout.write(M.serialize(doc, ds, "2026-01-01T00:00:00Z"));
+"""
+
+
+@pytest.fixture(scope="module")
+def sec_out(tmp_path_factory):
+    out = tmp_path_factory.mktemp("sec")
+    sess = out / "sec.hplc.json"
+    js = subprocess.run([NODE, "-e", SEC_SESSION_JS, str(ROOT)], capture_output=True, text=True, check=True)
+    sess.write_text(js.stdout)
+    fmts = "png,svg,pdf,csv" if CHROME else "svg,pdf,csv"
+    r = run_cli("--session", str(sess), "--out", str(out), "--formats", fmts)
+    assert r.returncode == 0, r.stderr
+    assert "incl. MW calibration" in r.stdout
+    return out
+
+
+def test_mw_calibration_exports(sec_out):
+    rows = list(csv.DictReader(io.StringIO((sec_out / "sec_peaks.csv").read_text(encoding="utf-8"))))
+    assert all(r["mw_kda"] for r in rows)
+    sample = [r for r in rows if r["nickname"] == "AB734"]
+    assert [r["mw_extrapolated"] for r in sample] == ["0", "0", "1"]   # 19.8 min is past vitamin B12
+    stds = [r["standard"] for r in rows if r["nickname"] == "Bio-Rad std"]
+    assert stds[0].startswith("Thyroglobulin") and stds[-1] == "Vitamin B12"
+    cal = (sec_out / "sec_calibration.csv").read_text(encoding="utf-8")
+    assert cal.startswith("standard,mw_kda,used,rt_min,fitted_mw_kda,residual_pct,status")
+    assert "\nkit,Bio-Rad gel filtration standard\n" in cal and "\ndegree,1\n" in cal
+    # MW labels and the MW axis are real text in SVG and PDF, equal to the CSV
+    labels = svg_label_texts(sec_out / "sec.svg")
+    assert sorted(labels) == sorted(r["label"] for r in rows)
+    assert any(lab.startswith("1 kDa*") for lab in labels)
+    svg = (sec_out / "sec.svg").read_text(encoding="utf-8")
+    assert ">MW (kDa)<" in svg and "&quot;calibration&quot;:{&quot;model&quot;" in svg
+    pypdf = pytest.importorskip("pypdf")
+    text = pypdf.PdfReader(str(sec_out / "sec.pdf")).pages[0].extract_text()
+    assert "MW (kDa)" in text
+    for r in rows:
+        assert r["label"] in text
+
+
+@pytest.mark.skipif(CHROME is None, reason="Chrome/Chromium not found")
+def test_mw_calibration_raster(sec_out):
+    Image = pytest.importorskip("PIL.Image")
+    im = Image.open(sec_out / "sec.png")
+    assert abs(im.size[0] - 2008) <= 1
+    assert "MW calibration" in im.info.get("Description", "")
+
+
 # ---------------------------------------------------------------- golden
 
 def test_golden_parity_data_is_fresh():

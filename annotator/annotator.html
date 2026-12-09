@@ -127,6 +127,31 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
   .dbody{grid-template-columns:minmax(0,1fr)}
   .readout{max-width:100%;margin-left:0}
 }
+/* MW calibration */
+.btnrow{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+table.cal{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed;margin-top:4px}
+.cal th{text-align:left;font-weight:600;color:var(--mute);padding:3px 3px;border-bottom:1px solid var(--line);font-size:11px}
+.cal td{padding:2px 3px;border-bottom:1px solid var(--line);vertical-align:middle}
+.cal th:nth-child(1),.cal td:nth-child(1){width:30px;text-align:center}
+.cal th:nth-child(3),.cal td:nth-child(3){width:76px}
+.cal th:nth-child(4),.cal td:nth-child(4){width:42px}
+.cal th:nth-child(5),.cal td:nth-child(5){width:20px}
+.cal td.std span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cal td.std small{display:block;color:var(--mute);font-size:11px;font-variant-numeric:tabular-nums}
+.cal td input[data-f=mw]{margin-top:2px}
+.cal .num{text-align:right;font-variant-numeric:tabular-nums}
+.cal input[type=text],.cal input[type=number],.cal select{min-height:24px;padding:2px 4px;font-size:12px}
+.cal input[type=number]{text-align:right;-moz-appearance:textfield}
+.cal input[type=number]::-webkit-inner-spin-button{display:none}
+.cal tr.lost td{background:light-dark(#fff4e5,#3a2a12)}
+.cal tr.off td:not(:first-child){opacity:.5}
+.cal .x{border:0;background:none;color:var(--mute);cursor:pointer;font-size:14px;min-width:20px;min-height:22px;padding:0}
+.cal .bad{color:var(--warn);font-weight:600}
+.calfig{margin:8px 0 2px}
+#cal-plot{display:block;width:100%;height:170px;background:var(--btn);border:1px solid var(--line);border-radius:6px}
+.calfig figcaption{font-size:11.5px;color:var(--mute);margin-top:4px;font-variant-numeric:tabular-nums;line-height:1.35}
+#cal-body[hidden]{display:none}
+.peaks .mwx{color:var(--warn)}
 
 </style>
 </head>
@@ -173,10 +198,26 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
       <div class="row"><label for="view-link">Link traces</label><span class="pair"><input id="view-link" type="checkbox"><span class="sub">bound edits apply to the nearest peak in every trace</span></span></div>
     </details>
 
+    <details id="sec-cal"><summary>MW calibration</summary>
+      <div class="row"><label for="cal-on">Calibrate</label><span class="pair"><input id="cal-on" type="checkbox"><span class="sub">MW from protein standards</span></span></div>
+      <div id="cal-body">
+        <div class="row"><label for="cal-trace">Standards run</label><select id="cal-trace"></select></div>
+        <div class="row"><label for="cal-kit">Standards</label><select id="cal-kit"></select></div>
+        <div class="row"><label for="cal-degree">Fit</label><select id="cal-degree"><option value="1">Linear</option><option value="2">Quadratic</option><option value="3">Cubic</option></select></div>
+        <div class="btnrow"><button type="button" class="btn small" id="cal-auto" title="Largest peaks of the standards run, in elution order, to standards in decreasing MW">Auto-assign</button><button type="button" class="btn small" id="cal-clear">Clear</button><button type="button" class="btn small" id="cal-add" title="Add a row (switches to a custom list you can edit)">Add standard</button></div>
+        <table class="cal" id="cal-table"><thead><tr><th title="Use in fit">Use</th><th>Standard</th><th>Peak (min)</th><th class="num" title="Fitted vs true MW">Dev %</th><th></th></tr></thead><tbody></tbody></table>
+        <figure class="calfig"><svg id="cal-plot" role="img" aria-label="Calibration curve: log MW against retention time"></svg><figcaption id="cal-eq"></figcaption></figure>
+        <div class="row"><label for="cal-axis">MW axis</label><span class="pair"><input id="cal-axis" type="checkbox"><span class="sub">on top of the figure</span></span></div>
+        <div class="btnrow"><button type="button" class="btn small" id="cal-csv">Calibration CSV</button></div>
+        <p class="hint">Peaks outside the standards' retention range are extrapolated and marked <b>*</b>. Label fields: <code>{mw:.0f}</code> <code>{mw_flag}</code> <code>{std}</code>.</p>
+      </div>
+    </details>
+
     <details open><summary>Labels</summary>
       <div class="row"><label for="lab-show">Show</label><input id="lab-show" type="checkbox"></div>
       <div class="row"><label for="lab-template">Template</label><input id="lab-template" type="text" spellcheck="false"></div>
-      <p class="hint">Fields: <code>{rt:.2f}</code> <code>{area_pct:.1f}</code> <code>{area:.3g}</code> <code>{height:.3f}</code> <code>{name}</code> <code>{trace}</code> <code>{n}</code>; <code>\n</code> = new line.</p>
+      <div class="row"><label for="lab-preset">Presets</label><select id="lab-preset"><option value="">Choose…</option><option value="t={rt:.2f}, {area_pct:.1f}%">Time, area %</option><option value="{mw:.0f} kDa{mw_flag}, {area_pct:.1f}%">MW, area %</option><option value="t={rt:.2f}, {mw:.0f} kDa{mw_flag}">Time, MW</option><option value="{name}">Name</option><option value="{std}">Standard name</option></select></div>
+      <p class="hint">Fields: <code>{rt:.2f}</code> <code>{area_pct:.1f}</code> <code>{area:.3g}</code> <code>{height:.3f}</code> <code>{name}</code> <code>{trace}</code> <code>{n}</code> <code>{mw:.0f}</code> <code>{mw_flag}</code> <code>{std}</code>; <code>\n</code> = new line.</p>
       <div class="row"><label for="lab-size">Size</label><span class="pair"><input id="lab-size" type="number" min="4" max="24" step="0.5" placeholder="= font"><i>pt</i></span></div>
       <div class="row"><label for="lab-leader">Leader lines</label><select id="lab-leader"><option value="auto">When moved</option><option value="always">Always</option><option value="never">Never</option></select></div>
     </details>
@@ -251,7 +292,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
         <button type="button" class="btn small right" id="btn-csv" title="Peak table as CSV (same numbers as the figure)">Summary CSV</button>
       </div>
       <div class="tabpane" id="pane-peaks"><div class="scroll"><table class="peaks" id="peak-table">
-        <thead><tr><th>Trace</th><th class="num">#</th><th>Name</th><th class="num">RT (min)</th><th class="num">Start</th><th class="num">End</th><th class="num">Height</th><th class="num">Area</th><th class="num">Area %</th><th>Baseline</th><th>Label override</th><th></th></tr></thead>
+        <thead><tr><th>Trace</th><th class="num">#</th><th>Name</th><th class="num">RT (min)</th><th class="num">Start</th><th class="num">End</th><th class="num">Height</th><th class="num">Area</th><th class="num">Area %</th><th class="num" id="th-mw" hidden>MW (kDa)</th><th>Baseline</th><th>Label override</th><th></th></tr></thead>
         <tbody></tbody></table></div></div>
       <div class="tabpane" id="pane-notices" hidden><ul class="notices" id="notice-list"></ul></div>
     </section>
@@ -10496,8 +10537,101 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     return [l, r];
   }
 
+  // ------------------------------------------------------------ MW calibration
+  /**
+   * Port of core.py fit_mw_calibration: least-squares polynomial fit of
+   * log10(MW / kDa) against retention time. Solved by Householder QR in a
+   * centred, scaled variable u = (t - c) / s (well conditioned for cubics);
+   * predictions are evaluated in that form. Throws Error on invalid input
+   * with the same rules as core.py.
+   */
+  function fitCalibration(times, mwKda, degree) {
+    degree = degree == null ? 1 : degree;
+    if ([1, 2, 3].indexOf(degree) < 0) throw new Error("degree must be 1, 2 or 3");
+    const n = times.length;
+    if (mwKda.length !== n) throw new Error("times and mw_kda must be 1-D and the same length");
+    for (let i = 0; i < n; i++) if (!isFinite(times[i]) || !isFinite(mwKda[i]) || !(mwKda[i] > 0)) throw new Error("times must be finite and MWs positive");
+    const distinct = new Set(Array.from(times)).size;
+    if (distinct < degree + 1) throw new Error("a degree-" + degree + " fit needs at least " + (degree + 1) + " standards at distinct times");
+    const t = Array.from(times, Number), y = Array.from(mwKda, function (m) { return Math.log10(m); });
+    let c = 0; for (const v of t) c += v; c /= n;
+    let sc = 0; for (const v of t) sc = Math.max(sc, Math.abs(v - c)); if (!(sc > 0)) sc = 1;
+    const m = degree + 1;
+    // A (n x m) column-major copy, b (n)
+    const A = []; for (let j = 0; j < m; j++) A.push(t.map(function (v) { return Math.pow((v - c) / sc, j); }));
+    const b = y.slice();
+    for (let k = 0; k < m; k++) {
+      let nrm = 0; for (let i = k; i < n; i++) nrm = Math.hypot(nrm, A[k][i]);
+      if (nrm === 0) continue;
+      const alpha = A[k][k] > 0 ? -nrm : nrm;
+      const v = new Array(n).fill(0);
+      for (let i = k; i < n; i++) v[i] = A[k][i];
+      v[k] -= alpha;
+      let vv = 0; for (let i = k; i < n; i++) vv += v[i] * v[i];
+      if (vv === 0) continue;
+      for (let j = k; j < m; j++) {
+        let d = 0; for (let i = k; i < n; i++) d += v[i] * A[j][i];
+        const f = 2 * d / vv; for (let i = k; i < n; i++) A[j][i] -= f * v[i];
+      }
+      let d = 0; for (let i = k; i < n; i++) d += v[i] * b[i];
+      const f = 2 * d / vv; for (let i = k; i < n; i++) b[i] -= f * v[i];
+    }
+    const beta = new Array(m).fill(0);
+    for (let k = m - 1; k >= 0; k--) {
+      let sum = b[k]; for (let j = k + 1; j < m; j++) sum -= A[j][k] * beta[j];
+      beta[k] = sum / A[k][k];
+    }
+    const logMW = function (tt) { const u = (tt - c) / sc; let r = 0; for (let k = m - 1; k >= 0; k--) r = r * u + beta[k]; return r; };
+    // raw coefficients (np.polyfit order) for reporting
+    const raw = new Array(m).fill(0); // raw[j] = coefficient of t^j
+    for (let k = 0; k < m; k++) {
+      for (let j = 0; j <= k; j++) raw[j] += beta[k] * binom(k, j) * Math.pow(-c, k - j) / Math.pow(sc, k);
+    }
+    const coefficients = raw.slice().reverse();
+    let ym = 0; for (const v of y) ym += v; ym /= n;
+    let ssr = 0, sst = 0;
+    const resid = [];
+    for (let i = 0; i < n; i++) { const f = logMW(t[i]); ssr += (y[i] - f) * (y[i] - f); sst += (y[i] - ym) * (y[i] - ym); resid.push((Math.pow(10, f) / mwKda[i] - 1) * 100); }
+    const tMin = Math.min.apply(null, t), tMax = Math.max.apply(null, t);
+    // derivative dlogMW/dt in u: (1/s) * sum k beta_k u^(k-1)
+    const dlog = function (tt) { const u = (tt - c) / sc; let r = 0; for (let k = m - 1; k >= 1; k--) r = r * u + k * beta[k]; return r / sc; };
+    const pts = [tMin, tMax];
+    if (degree === 2 && beta[2] !== 0) { const r = c + sc * (-beta[1] / (2 * beta[2])); if (r > tMin && r < tMax) pts.push(r); }
+    if (degree === 3) {
+      const qa = 3 * beta[3], qb = 2 * beta[2], qc = beta[1];
+      if (qa === 0) { if (qb !== 0) { const r = c + sc * (-qc / qb); if (r > tMin && r < tMax) pts.push(r); } }
+      else {
+        const disc = qb * qb - 4 * qa * qc;
+        if (disc >= 0) for (const sg of [-1, 1]) { const r = c + sc * ((-qb + sg * Math.sqrt(disc)) / (2 * qa)); if (r > tMin && r < tMax) pts.push(r); }
+      }
+    }
+    pts.sort(function (a, b2) { return a - b2; });
+    let monotonic = dlog(tMin) < 0 && dlog(tMax) < 0;
+    for (let i = 0; i + 1 < pts.length && monotonic; i++) if (!(dlog((pts[i] + pts[i + 1]) / 2) < 0)) monotonic = false;
+    const cal = {
+      degree: degree, coefficients: coefficients, center: c, scale: sc, beta: beta,
+      times: t, mwKda: Array.from(mwKda, Number), n: n, dof: n - m,
+      r2: sst > 0 ? 1 - ssr / sst : NaN, residualPct: resid, tMin: tMin, tMax: tMax, monotonic: monotonic,
+      logMW: logMW,
+      mw: function (tt) { return Math.pow(10, logMW(tt)); },
+      extrapolated: function (tt) { return tt < tMin || tt > tMax; },
+    };
+    /** Retention time for a MW inside the calibrated range (monotonic fits only), else null. */
+    cal.timeFor = function (mw) {
+      if (!monotonic) return null;
+      const L = Math.log10(mw);
+      let lo = tMin, hi = tMax;
+      if (L > logMW(lo) || L < logMW(hi)) return null;
+      for (let i = 0; i < 100; i++) { const mid = (lo + hi) / 2; if (logMW(mid) > L) lo = mid; else hi = mid; }
+      return (lo + hi) / 2;
+    };
+    return cal;
+  }
+  function binom(n, k) { let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; }
+
   return {
     VERSION: "1.0.0",
+    fitCalibration: fitCalibration,
     TECHNIQUES: TECHNIQUES,
     BASELINES: BASELINES,
     savgol: savgol,
@@ -10850,6 +10984,8 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
       rt: pk.time, area_pct: pk.areaPct, area: pk.area, height: pk.height,
       start: pk.startTime, end: pk.endTime, name: pk.name || "", trace: pk.traceLabel || "",
       id: pk.id, baseline: pk.baselineMethod || "none", n: pk.number,
+      // MW calibration (null -> empty when not calibrated)
+      mw: pk.mw == null ? null : pk.mw, mw_flag: pk.mw != null && pk.mwExtrapolated ? "*" : "", std: pk.standard || "",
     };
   }
 
@@ -10926,7 +11062,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
   "use strict";
 
   const APP = "HPLC Chromatogram Annotator";
-  const APP_VERSION = "1.0.0";
+  const APP_VERSION = "1.1.0";
   const SCHEMA = "hplc-annotator/session";
   const SCHEMA_VERSION = 1;
 
@@ -10945,6 +11081,23 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     grey: ["#000000", "#555555", "#888888", "#aaaaaa", "#333333", "#777777"],
   };
   const PALETTE_NAMES = { viridis: "Viridis (as Streamlit app)", okabe: "Okabe-Ito (colour-blind safe)", tol: "Tol bright (colour-blind safe)", grey: "Greyscale" };
+
+  // Protein standard mixes for SEC MW calibration (mirror of core.py
+  // MW_STANDARD_KITS; a parity test keeps them equal). MW in kDa.
+  const STANDARD_KITS = {
+    "biorad-gfs": { title: "Bio-Rad gel filtration standard", standards: [
+      ["Thyroglobulin (bovine)", 670.0], ["\u03b3-globulin (bovine)", 158.0], ["Ovalbumin (chicken)", 44.0],
+      ["Myoglobin (horse)", 17.0], ["Vitamin B12", 1.35]] },
+  };
+
+  function defaultCalibration() {
+    return { enabled: false, kit: "biorad-gfs", trace: null, degree: 1, mw_axis: false, standards: kitStandards("biorad-gfs") };
+  }
+  /** Standards rows for a kit: {id, name, mw_kda, time (assigned apex, min), use}. */
+  function kitStandards(kit) {
+    const K = STANDARD_KITS[kit];
+    return K ? K.standards.map(function (s, i) { return { id: "std_" + (i + 1), name: s[0], mw_kda: s[1], time: null, use: true }; }) : [];
+  }
 
   function palette(name, n) {
     const P = PALETTES[name] || PALETTES.viridis;
@@ -10966,6 +11119,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
       traces: [],
       labels: { show: true, template: "t={rt:.2f}, {area_pct:.1f}%", leader: "auto", size: null },
       annotations: [],
+      calibration: defaultCalibration(),
       view: { mode: "overlay", x: null, y: null, normalize: "raw", norm_peak: null, offset_pct: 0, link_traces: false, show_regions: true, show_bounds: false },
       style: { palette: "viridis", font: "sans", font_size: 8, line_width: 1, axis_width: 0.75, x_label: null, y_label: null, grid: false, y_scale: "linear", legend: "top-right", ticks_x: null, ticks_y: null, box: false },
       figure: { width_mm: 180, height_mm: 110, preset: "double", unit: "mm", dpi: 600, format: "png", background: "white", embed_data: true },
@@ -10986,6 +11140,12 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
       return Object.assign({ id: t.id, file: {}, nickname: "", visible: true, color: null, peaks: [] }, t, { peaks: (t.peaks || []).map(normalizeRecord) });
     });
     d.annotations = raw.annotations || [];
+    if (raw.calibration) {
+      Object.assign(d.calibration, raw.calibration);
+      d.calibration.standards = (raw.calibration.standards || []).map(function (st, i) {
+        return Object.assign({ id: "std_" + (i + 1), name: "", mw_kda: null, time: null, use: true }, st);
+      });
+    }
     d.next_id = raw.next_id || 1;
     d.saved_at = raw.saved_at || null;
     return d;
@@ -11138,12 +11298,130 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
         pk.traceLabel = R.label;
         pk.edited = !!(r && (r.left_time != null || r.right_time != null || r.baseline || r.manual));
         pk.labelTemplate = (r && r.label != null && r.label !== "") ? r.label : doc.labels.template;
-        pk.labelText = format.template(pk.labelTemplate, format.peakFields(pk));
+        pk.mw = null; pk.mwExtrapolated = false; pk.standard = null;
       });
       R.peaks = kept;
     });
+    out.calibration = calibrate(doc, out);
+    if (out.calibration) out.notices.push.apply(out.notices, out.calibration.notices);
+    for (const R of out.traces) for (const pk of R.peaks) pk.labelText = format.template(pk.labelTemplate, format.peakFields(pk));
     out.provenance = provenance(doc, out);
     return out;
+  }
+
+  // ------------------------------------------------------------ MW calibration
+  function stdTolerance(R) {
+    const t = R.dataset.time, n = t.length;
+    const span = n > 1 ? t[n - 1] - t[0] : 1;
+    return Math.max(0.01 * span, n > 1 ? 3 * span / (n - 1) : 0);
+  }
+
+  /**
+   * Resolve standard assignments against the standards trace (re-attaching by
+   * time, like peak records), fit log10(MW) vs retention time, and set
+   * pk.mw / pk.mwExtrapolated on every peak. Returns null when disabled.
+   */
+  function calibrate(doc, results) {
+    const C = doc.calibration;
+    if (!C || !C.enabled) return null;
+    const res = { fit: null, standards: [], notices: [], traceId: C.trace || null, error: null };
+    const note = function (level, text, extra) { res.notices.push(Object.assign({ level: level, text: "Calibration: " + text }, extra || {})); };
+    const R = C.trace ? results.traces.find(function (x) { return x.id === C.trace; }) : null;
+    const live = R && R.dataset;
+    if (C.trace && !R) note("warn", "the standards trace was removed; using the stored standard times.");
+    else if (R && !live) note("warn", "the standards run is not loaded; using the stored standard times.");
+    const used = {};
+    for (const st of C.standards) {
+      const row = { id: st.id, name: st.name, mw_kda: st.mw_kda, use: st.use !== false, storedTime: st.time, time: null, peakId: null, status: "unassigned" };
+      res.standards.push(row);
+      if (st.time == null) continue;
+      if (live) {
+        const tol = stdTolerance(R);
+        let best = null;
+        for (const pk of R.peaks) { const d = Math.abs(pk.time - st.time); if (d <= tol && (!best || d < Math.abs(best.time - st.time))) best = pk; }
+        if (best) {
+          row.time = best.time; row.peakId = best.id; row.status = "assigned";
+          if (used[best.id]) note("warn", st.name + " and " + used[best.id] + " are assigned to the same peak (" + format.fixed(best.time, 2) + " min).");
+          used[best.id] = st.name;
+          best.standard = st.name;
+        } else {
+          row.time = st.time; row.status = "lost";
+          note("warn", "no peak near " + format.fixed(st.time, 2) + " min for " + st.name + " any more (using the stored time; reassign or clear it).", { kind: "std-lost", stdId: st.id });
+        }
+      } else { row.time = st.time; row.status = "stored"; }
+    }
+    const pts = res.standards.filter(function (r) { return r.use && r.time != null && r.mw_kda > 0; });
+    if (!pts.length) { note("info", "assign standard peaks to fit the curve."); return res; }
+    try {
+      res.fit = core.fitCalibration(pts.map(function (r) { return r.time; }), pts.map(function (r) { return Number(r.mw_kda); }), Number(C.degree) || 1);
+    } catch (e) {
+      res.error = e.message;
+      note("warn", e.message + ".");
+      return res;
+    }
+    pts.forEach(function (r, i) { r.residualPct = res.fit.residualPct[i]; r.fittedMW = res.fit.mw(r.time); });
+    const byTime = pts.slice().sort(function (a, b) { return a.time - b.time; });
+    for (let i = 1; i < byTime.length; i++) {
+      if (byTime[i].mw_kda > byTime[i - 1].mw_kda) { note("warn", byTime[i].name + " elutes after the smaller " + byTime[i - 1].name + "; check the assignments."); break; }
+    }
+    if (!res.fit.monotonic) note("warn", "the fitted curve is not one-to-one between MW and time over the standards' range; check assignments or use a lower degree.");
+    if (res.fit.dof === 0) note("info", "the curve passes exactly through every standard (no degrees of freedom), so R\u00b2 says nothing about fit quality.");
+    for (const T of results.traces) for (const pk of T.peaks) {
+      pk.mw = res.fit.mw(pk.time);
+      pk.mwExtrapolated = res.fit.extrapolated(pk.time);
+    }
+    return res;
+  }
+
+  /**
+   * Auto-assign: the N largest-area peaks of the standards trace (N = number
+   * of standards in use), in elution order, go to the standards in order of
+   * decreasing MW. Writes times into doc.calibration.standards.
+   */
+  function autoAssignStandards(doc, results) {
+    const C = doc.calibration;
+    const R = results.traces.find(function (x) { return x.id === C.trace; });
+    if (!R || !R.dataset) return { assigned: 0, text: "Choose the standards run first." };
+    const stds = C.standards.filter(function (st) { return st.use !== false && st.mw_kda > 0; })
+      .sort(function (a, b) { return b.mw_kda - a.mw_kda; });
+    const peaks = R.peaks.slice().sort(function (a, b) { return b.area - a.area; }).slice(0, stds.length)
+      .sort(function (a, b) { return a.time - b.time; });
+    for (const st of C.standards) st.time = null;
+    peaks.forEach(function (pk, i) { stds[i].time = pk.time; });
+    const short = stds.length - peaks.length;
+    return { assigned: peaks.length, text: "Assigned " + peaks.length + " of " + stds.length + " standards by elution order" + (short > 0 ? "; the " + short + " smallest are unassigned (only " + peaks.length + " peaks found)." : ".") };
+  }
+
+  /** Calibration table CSV (standards, then fit parameters). */
+  function calibrationCSV(doc, results) {
+    const cal = results.calibration;
+    const rows = [["standard", "mw_kda", "used", "rt_min", "fitted_mw_kda", "residual_pct", "status"].join(",")];
+    if (!cal) return rows.join("\n") + "\n";
+    for (const r of cal.standards) rows.push([r.name, r.mw_kda, r.use ? "1" : "0", r.time, r.fittedMW, r.residualPct, r.status].map(format.csvCell).join(","));
+    rows.push("");
+    rows.push("parameter,value");
+    const f = cal.fit;
+    const kit = STANDARD_KITS[doc.calibration.kit];
+    const params = [["model", "log10(MW/kDa) = polynomial in retention time (min)"], ["degree", String(Number(doc.calibration.degree) || 1)],
+      ["kit", kit ? kit.title : "custom"], ["standards_trace", cal.traceId || ""]];
+    if (f) {
+      f.coefficients.forEach(function (c, i) { params.push(["coef_t^" + (f.degree - i), c]); });
+      params.push(["r2", f.r2], ["rt_min_calibrated", f.tMin], ["rt_max_calibrated", f.tMax], ["monotonic", f.monotonic ? "1" : "0"]);
+    } else params.push(["error", cal.error || "not enough standards assigned"]);
+    for (const p of params) rows.push(p.map(format.csvCell).join(","));
+    return rows.join("\n") + "\n";
+  }
+
+  /** Human-readable equation, e.g. "log10 MW = 5.123 - 0.2410 t". */
+  function calibrationEquation(fit) {
+    if (!fit) return "";
+    const k = fit.coefficients, d = fit.degree;
+    let s = "log\u2081\u2080 MW = " + format.general(k[d], 5);
+    for (let p = 1; p <= d; p++) {
+      const c = k[d - p];
+      s += (c < 0 ? " \u2212 " : " + ") + format.general(Math.abs(c), 5) + "\u00b7t" + (p === 2 ? "\u00b2" : p === 3 ? "\u00b3" : "");
+    }
+    return s;
   }
 
   // ------------------------------------------------------------ edits
@@ -11228,6 +11506,19 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
         });
       }),
       label_template: doc.labels.template,
+      calibration: calProvenance(doc, results),
+    };
+  }
+
+  function calProvenance(doc, results) {
+    const cal = results && results.calibration;
+    if (!cal) return null;
+    const kit = STANDARD_KITS[doc.calibration.kit];
+    return {
+      model: "log10(MW/kDa) polynomial in retention time", degree: Number(doc.calibration.degree) || 1, kit: kit ? kit.title : "custom",
+      standards_trace: cal.traceId, standards: cal.standards.map(function (r) { return { name: r.name, mw_kda: r.mw_kda, rt_min: r.time, used: r.use, status: r.status }; }),
+      coefficients: cal.fit ? cal.fit.coefficients : null, r2: cal.fit ? cal.fit.r2 : null,
+      rt_range: cal.fit ? [cal.fit.tMin, cal.fit.tMax] : null, error: cal.error,
     };
   }
 
@@ -11240,10 +11531,13 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
       "Integration: " + prov.integration.method + ", default baseline " + prov.integration.default_baseline,
       "Bound overrides: " + (prov.overrides.length ? prov.overrides.map(function (o) { return o.trace + "/" + o.peak + " [" + (o.left_time == null ? "auto" : o.left_time) + ", " + (o.right_time == null ? "auto" : o.right_time) + "]" + (o.baseline ? " " + o.baseline : "") + (o.manual ? " manual" : "") + (o.removed ? " removed" : ""); }).join("; ") : "none"),
     ];
+    const c = prov.calibration;
+    if (c) lines.push("MW calibration: " + c.kit + ", degree " + c.degree + ", " + c.standards.filter(function (s) { return s.used && s.rt_min != null; }).map(function (s) { return s.name + " " + s.mw_kda + " kDa @ " + format.fixed(s.rt_min, 3); }).join("; ") +
+      (c.r2 != null ? ", R\u00b2 " + format.fixed(c.r2, 5) + ", calibrated " + format.fixed(c.rt_range[0], 2) + "\u2013" + format.fixed(c.rt_range[1], 2) + " min" : ", no fit (" + (c.error || "not enough standards") + ")"));
     return lines.join("\n");
   }
 
-  const CSV_COLUMNS = ["trace", "nickname", "file", "sha256", "peak", "peak_id", "name", "rt_min", "start_min", "end_min", "height", "area", "area_pct", "baseline", "edited", "manual", "label"];
+  const CSV_COLUMNS = ["trace", "nickname", "file", "sha256", "peak", "peak_id", "name", "rt_min", "start_min", "end_min", "height", "area", "area_pct", "baseline", "edited", "manual", "label", "mw_kda", "mw_extrapolated", "standard"];
 
   /** Long-format summary CSV: one row per retained peak, from the Peak objects. */
   function summaryCSV(doc, results) {
@@ -11251,11 +11545,11 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     for (const R of results.traces) {
       const tr = findTrace(doc, R.id);
       if (!R.peaks.length) {
-        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, "", "", "", "", "", "", "", "", "", "", "", "", ""].map(format.csvCell).join(","));
+        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""].map(format.csvCell).join(","));
         continue;
       }
       for (const pk of R.peaks) {
-        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, String(pk.number), pk.id, pk.name, pk.time, pk.startTime, pk.endTime, pk.height, pk.area, pk.areaPct, pk.baselineMethod, pk.edited ? "1" : "0", pk.manual ? "1" : "0", pk.labelText].map(format.csvCell).join(","));
+        rows.push([R.id, R.label, tr.file && tr.file.name, tr.file && tr.file.sha256, String(pk.number), pk.id, pk.name, pk.time, pk.startTime, pk.endTime, pk.height, pk.area, pk.areaPct, pk.baselineMethod, pk.edited ? "1" : "0", pk.manual ? "1" : "0", pk.labelText, pk.mw, pk.mw == null ? "" : (pk.mwExtrapolated ? "1" : "0"), pk.standard || ""].map(format.csvCell).join(","));
       }
     }
     return rows.join("\n") + "\n";
@@ -11316,6 +11610,8 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     resetPeak: resetPeak, removePeak: removePeak, uniqueLabels: uniqueLabels,
     provenance: provenance, provenanceText: provenanceText, CSV_COLUMNS: CSV_COLUMNS,
     summaryCSV: summaryCSV, summaryWideCSV: summaryWideCSV, serialize: serialize, deserialize: deserialize,
+    STANDARD_KITS: STANDARD_KITS, kitStandards: kitStandards, defaultCalibration: defaultCalibration,
+    calibrate: calibrate, autoAssignStandards: autoAssignStandards, calibrationCSV: calibrationCSV, calibrationEquation: calibrationEquation,
   };
 });
 
@@ -11443,6 +11739,28 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     return o(A, B, C) * o(A, B, D) < 0 && o(C, D, A) * o(C, D, B) < 0;
   }
 
+  // MW axis ticks: 1-2-5 per decade (minor 3,4,6-9), placed by inverting the
+  // calibration; only inside the standards' range and the visible x range.
+  function mwTicks(fit, xr) {
+    const t0 = Math.max(fit.tMin, xr[0]), t1 = Math.min(fit.tMax, xr[1]);
+    if (!(t1 > t0)) return [];
+    const hiMW = fit.mw(t0), loMW = fit.mw(t1);
+    const out = [];
+    for (let e = Math.floor(Math.log10(loMW)) - 1; e <= Math.ceil(Math.log10(hiMW)); e++) {
+      for (let m = 1; m <= 9; m++) {
+        const mw = m * Math.pow(10, e);
+        if (mw < loMW * (1 - 1e-12) || mw > hiMW * (1 + 1e-12)) continue;
+        const t = fit.timeFor(mw);
+        if (t == null || t < xr[0] || t > xr[1]) continue;
+        out.push({ mw: mw, t: t, major: m === 1 || m === 2 || m === 5 });
+      }
+    }
+    // left to right; decades first so they win label space over 2s and 5s
+    out.sort(function (a, b) { return a.t - b.t; });
+    return out;
+  }
+  function mwText(mw) { return mw >= 1 ? String(Math.round(mw)) : String(+mw.toPrecision(2)); }
+
   // ------------------------------------------------------------ transforms
   function yTransforms(doc, results, traces) {
     const v = doc.view;
@@ -11555,7 +11873,11 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     const yTitleW = yTitle ? fs * 1.25 : 0;
     const left0 = pad + yTitleW + tickLen + fs * 0.35;
     const bottom = pad + (xTitle ? fs * 1.35 : 0) + capH + tickLen + fs * 0.45;
-    const top = pad + (stacked ? 0 : fs * 0.2);
+    // optional MW axis along the top (calibrated range only, one-to-one fits)
+    const calFit = results.calibration && results.calibration.fit;
+    const mwAxis = !!(doc.calibration && doc.calibration.enabled && doc.calibration.mw_axis && calFit && calFit.monotonic);
+    const mwBand = mwAxis ? fs * 1.35 + capH + tickLen + fs * 0.3 : 0;
+    const top = pad + (stacked ? 0 : fs * 0.2) + mwBand;
     let right = pad + fs * 0.8 + (legOutside && legW ? legW + fs * 0.6 : 0);
     // y tick label width (estimate with a provisional plot height)
     const gap = stacked ? fs * 0.9 : 0;
@@ -11686,6 +12008,30 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
         if (Y < py - 0.01 || Y > py + PH + 0.01) continue;
         axis.push({ type: "path", pts: [left - tickLen, r3(Y), left, r3(Y)], stroke: INK, strokeWidth: aw });
         axis.push(textItem(left - tickLen - fs * 0.3, Y + capH / 2, tickText(v, yTk.decimals, ylog), fs, face, { anchor: "end" }));
+      }
+      if (gi === 0 && mwAxis) {
+        if (!st.box) axis.push({ type: "path", pts: [left, py, left + PW, py], stroke: INK, strokeWidth: aw, cap: "square" });
+        const ticks = mwTicks(calFit, xr);
+        for (const tk of ticks) {
+          const X = xToPt(tk.t);
+          axis.push({ type: "path", pts: [r3(X), py, r3(X), py - tickLen * (tk.major ? 1 : 0.55)], stroke: INK, strokeWidth: aw });
+        }
+        // labels: decades first, then 5s, then 2s, each only where it fits
+        const boxes = [];
+        const isDecade = function (mw) { return Math.abs(Math.log10(mw) - Math.round(Math.log10(mw))) < 1e-9; };
+        const order = ticks.filter(function (tk) { return tk.major; }).sort(function (a, b) {
+          const ra = isDecade(a.mw) ? 0 : String(a.mw)[0] === "5" ? 1 : 2, rb = isDecade(b.mw) ? 0 : String(b.mw)[0] === "5" ? 1 : 2;
+          return ra - rb || a.t - b.t;
+        });
+        for (const tk of order) {
+          const X = xToPt(tk.t), txt = mwText(tk.mw), w2 = fonts.measure(txt, fs, face) / 2;
+          if (X - w2 < 0 || X + w2 > W) continue;
+          if (boxes.some(function (b) { return X - w2 < b[1] + fs * 0.5 && X + w2 > b[0] - fs * 0.5; })) continue;
+          boxes.push([X - w2, X + w2]);
+          axis.push(textItem(X, py - tickLen - fs * 0.3, txt, fs, face, { anchor: "middle" }));
+        }
+        axis.push(textItem(left + PW / 2, pad + capH, "MW (kDa)", fs, face, { anchor: "middle" }));
+        placedBoxes.push({ x: 0, y: 0, w: W, h: py - 0.5 });
       }
       if (gi === groups.length - 1) {
         for (const v of xTicks.ticks) {
@@ -12425,6 +12771,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     $("#overlay").setAttribute("viewBox", "0 0 " + f.W + " " + f.H);
     if (!(drag && drag.type === "bound")) renderTable(); else renderTable(true);
     renderNotices();
+    renderCalibration();
     if (fullRender) { fullRender = false; }
     if (lastPointer) readout(lastPointer);
     if (!$("#export-modal").hidden) renderExportInfo();
@@ -12445,6 +12792,8 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     if (!liveOnly && active && tb.contains(active)) return; // don't clobber typing
     const rows = [];
     let count = 0;
+    const mwOn = !!(results.calibration && results.calibration.fit);
+    $("#th-mw").hidden = !mwOn;
     for (const R of results.traces) {
       for (const pk of R.peaks) {
         count++;
@@ -12462,6 +12811,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
           '<td class="num">' + format.pyFormat(pk.height, ".4g") + "</td>" +
           '<td class="num">' + format.pyFormat(pk.area, ".5g") + "</td>" +
           '<td class="num"><b>' + fmtNum(pk.areaPct, 2) + "</b></td>" +
+          (mwOn ? '<td class="num"' + (pk.mwExtrapolated ? ' title="Outside the standards\' retention range (extrapolated)"' : "") + ">" + (pk.mw == null ? "" : format.pyFormat(pk.mw, pk.mw >= 100 ? ".0f" : pk.mw >= 10 ? ".1f" : ".2f") + (pk.mwExtrapolated ? '<span class="mwx">*</span>' : "")) + "</td>" : "") +
           '<td><select data-f="baseline" aria-label="Baseline"><option value=""' + (bsel === "" ? " selected" : "") + ">default (" + esc(doc.integration.baseline) + ")</option>" +
           ["none", "drop", "linear", "manual"].map(function (m) { return '<option value="' + m + '"' + (bsel === m ? " selected" : "") + ">" + m + "</option>"; }).join("") + "</select>" +
           (pk.baselineMethod === "manual" ? ' <input class="lab" data-f="points" value="' + esc(pts) + '" placeholder="t,y; t,y" aria-label="Manual baseline points">' : "") + "</td>" +
@@ -12469,19 +12819,19 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
           '<td class="act"><button data-act="reset" title="Reset to auto (R)" aria-label="Reset to auto">↺</button> <button data-act="del" title="Remove peak (Delete)" aria-label="Remove peak">✕</button></td></tr>');
       }
     }
-    if (!count) rows.push('<tr class="empty"><td colspan="12">' + (results.traces.length ? "No peaks retained. Lower the minimum height or prominence, or double-click a peak on the figure to add it." : "No data yet. Open CSV files or a folder, or drop them on the window.") + "</td></tr>");
+    if (!count) rows.push('<tr class="empty"><td colspan="' + (mwOn ? 13 : 12) + '">' + (results.traces.length ? "No peaks retained. Lower the minimum height or prominence, or double-click a peak on the figure to add it." : "No data yet. Open CSV files or a folder, or drop them on the window.") + "</td></tr>");
     tb.innerHTML = rows.join("");
     $("#peak-count").textContent = count ? "(" + count + ")" : "";
   }
 
   function renderNotices() {
     const items = [];
-    for (const n of results.notices) items.push({ level: n.level, text: n.text });
+    for (const n of results.notices) items.push({ level: n.level, text: n.text, act: n.kind === "std-lost" ? { kind: "stdclear", stdId: n.stdId } : null });
     for (const R of results.traces) {
       for (const n of R.notices) items.push({ level: n.level, text: R.label + ": " + n.text, act: n.kind === "unmatched" ? { kind: "forget", traceId: R.id, recordId: n.recordId } : null });
       for (const x of R.excluded) items.push({ level: x.reason === "removed" ? "info" : "warn", text: R.label + ": " + x.text, act: x.peak.record ? { kind: x.reason === "removed" ? "restore" : x.reason === "crossed" ? "resetbounds" : "resetbase", traceId: R.id, recordId: x.peak.record.id } : null });
     }
-    const label = { restore: "Restore", resetbounds: "Reset bounds", forget: "Discard edit", resetbase: "Reset baseline" };
+    const label = { restore: "Restore", resetbounds: "Reset bounds", forget: "Discard edit", resetbase: "Reset baseline", stdclear: "Clear assignment" };
     $("#notice-list").innerHTML = items.length ? items.map(function (n, i) {
       return '<li class="' + esc(n.level) + '"><span class="lvl">' + (n.level === "error" ? "Error" : n.level === "warn" ? "Check" : "Note") + "</span><span>" + esc(n.text) + "</span>" +
         (n.act ? '<button class="btn small" data-i="' + i + '">' + label[n.act.kind] + "</button>" : "") + "</li>";
@@ -12516,6 +12866,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     ["#exp-font", "style.font", "select"], ["#exp-size", "style.font_size", "num"],
     ["#exp-lw", "style.line_width", "num"], ["#exp-aw", "style.axis_width", "num"],
     ["#exp-bg", "figure.background", "select"], ["#exp-embed", "figure.embed_data", "check"],
+    ["#cal-on", "calibration.enabled", "check"], ["#cal-degree", "calibration.degree", "num"], ["#cal-axis", "calibration.mw_axis", "check"],
   ];
   function getPath(o, p) { return p.split(".").reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
   function setPath(o, p, v) { const ks = p.split("."); const last = ks.pop(); ks.reduce(function (a, k) { return a[k]; }, o)[last] = v; }
@@ -12821,6 +13172,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
 
   /** Build export bytes for a format: "svg" | "pdf" | "png" | "tiff" | "csv" | "csv-wide" | "session". */
   async function exportBytes(fmt) {
+    if (fmt === "csv-cal") return new TextEncoder().encode(model.calibrationCSV(doc, model.compute(doc, datasets, detCache)));
     if (fmt === "csv" || fmt === "csv-wide") {
       const res = model.compute(doc, datasets, detCache);
       return new TextEncoder().encode(fmt === "csv" ? model.summaryCSV(doc, res) : model.summaryWideCSV(doc, res));
@@ -13316,6 +13668,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     if (!b) return;
     const n = $("#notice-list")._items[Number(b.dataset.i)];
     if (!n || !n.act) return;
+    if (n.act.kind === "stdclear") { edit(function () { const st = doc.calibration.standards.find(function (x) { return x.id === n.act.stdId; }); if (st) st.time = null; }); return; }
     edit(function () {
       const t = model.findTrace(doc, n.act.traceId);
       const r = t && t.peaks.find(function (x) { return x.id === n.act.recordId; });
@@ -13325,6 +13678,161 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
       if (n.act.kind === "forget") t.peaks = t.peaks.filter(function (x) { return x !== r; });
       if (n.act.kind === "resetbase") { r.baseline = null; r.baseline_points = null; }
     });
+  }
+
+  // ------------------------------------------------------------ MW calibration panel
+  function calTrace() { return results.traces.find(function (R) { return R.id === doc.calibration.trace; }) || null; }
+
+  function renderCalibration() {
+    const C = doc.calibration, cal = results.calibration;
+    $("#cal-body").hidden = !C.enabled;
+    // standards run options
+    const ts = $("#cal-trace");
+    if (document.activeElement !== ts) {
+      ts.innerHTML = '<option value="">Choose a run…</option>' + results.traces.map(function (R) { return '<option value="' + esc(R.id) + '">' + esc(R.label) + (R.dataset ? "" : " (not loaded)") + "</option>"; }).join("") +
+        (C.trace && !calTrace() ? '<option value="' + esc(C.trace) + '">(removed run: stored times)</option>' : "");
+      ts.value = C.trace || "";
+    }
+    const ks = $("#cal-kit");
+    if (document.activeElement !== ks) ks.value = model.STANDARD_KITS[C.kit] ? C.kit : "custom";
+    if (!C.enabled) return;
+    // standards table
+    const tb = $("#cal-table tbody");
+    if (!tb.contains(document.activeElement)) {
+      const R = calTrace();
+      const peaks = R && R.dataset ? R.peaks : [];
+      const rowsById = {};
+      if (cal) for (const r of cal.standards) rowsById[r.id] = r;
+      const custom = !model.STANDARD_KITS[C.kit];
+      tb.innerHTML = C.standards.map(function (st) {
+        const r = rowsById[st.id] || {};
+        let opts = '<option value="">—</option>' + peaks.map(function (pk) {
+          const v = format.fixed(pk.time, 4);
+          return '<option value="' + v + '"' + (r.peakId === pk.id ? " selected" : "") + ">" + format.fixed(pk.time, 2) + "</option>";
+        }).join("");
+        if (st.time != null && !r.peakId) opts += '<option value="' + st.time + '" selected>' + format.fixed(st.time, 2) + (r.status === "lost" ? " ?" : "") + "</option>";
+        const dev = r.residualPct;
+        return '<tr data-id="' + esc(st.id) + '" class="' + (r.status === "lost" ? "lost" : "") + (st.use === false ? " off" : "") + '">' +
+          '<td><input type="checkbox" data-f="use"' + (st.use !== false ? " checked" : "") + ' aria-label="Use ' + esc(st.name) + ' in the fit"></td>' +
+          (custom
+            ? '<td><input type="text" data-f="name" value="' + esc(st.name) + '" aria-label="Standard name"><input type="number" data-f="mw" step="any" min="0" value="' + (st.mw_kda == null ? "" : st.mw_kda) + '" placeholder="kDa" aria-label="MW in kDa"></td>'
+            : '<td class="std" title="' + esc(st.name + ", " + st.mw_kda + " kDa") + '"><span>' + esc(st.name) + "</span><small>" + esc(st.mw_kda) + " kDa</small></td>") +
+          '<td><select data-f="time" aria-label="Assigned peak for ' + esc(st.name) + '">' + opts + "</select></td>" +
+          '<td class="num' + (dev != null && Math.abs(dev) > 10 ? " bad" : "") + '">' + (dev == null ? "" : (dev > 0 ? "+" : "") + format.fixed(dev, 1)) + "</td>" +
+          '<td>' + (custom ? '<button class="x" data-f="del" title="Remove standard" aria-label="Remove ' + esc(st.name) + '">✕</button>' : "") + "</td></tr>";
+      }).join("");
+    }
+    const f = cal && cal.fit;
+    $("#cal-eq").textContent = f ? model.calibrationEquation(f) + "  ·  R\u00b2 = " + format.fixed(f.r2, 4) + "  ·  " + f.n + " standards, " + format.fixed(f.tMin, 2) + "\u2013" + format.fixed(f.tMax, 2) + " min" + (f.monotonic ? "" : "  ·  not one-to-one") :
+      (cal && cal.error ? cal.error : "Assign standard peaks to fit the curve.");
+    $("#cal-axis").disabled = !(f && f.monotonic);
+    drawCalPlot();
+  }
+
+  function drawCalPlot() {
+    const svgEl = $("#cal-plot");
+    const W = svgEl.clientWidth, H = svgEl.clientHeight;
+    if (!W || !H) return;
+    const cal = results.calibration, f = cal && cal.fit;
+    const stds = cal ? cal.standards.filter(function (r) { return r.time != null && r.mw_kda > 0; }) : [];
+    const samples = [];
+    if (f) for (const R of results.traces) if (R.id !== doc.calibration.trace) for (const pk of R.peaks) samples.push({ t: pk.time, mw: pk.mw, c: R.color, x: pk.mwExtrapolated });
+    if (!stds.length) { svgEl.innerHTML = '<text x="' + W / 2 + '" y="' + H / 2 + '" text-anchor="middle" font-size="12" fill="currentColor" opacity=".6">No standards assigned</text>'; return; }
+    const ts = stds.map(function (r) { return r.time; }).concat(samples.map(function (p) { return p.t; }));
+    const ms = stds.map(function (r) { return r.mw_kda; }).concat(samples.map(function (p) { return p.mw; }));
+    let t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts);
+    const tp = Math.max(0.5, (t1 - t0) * 0.08); t0 -= tp; t1 += tp;
+    let l0 = Math.floor(Math.log10(Math.min.apply(null, ms))), l1 = Math.ceil(Math.log10(Math.max.apply(null, ms)));
+    if (l1 - l0 < 1) { l0 -= 1; l1 += 1; }
+    const L = 34, B = 20, T = 16, Rr = 8;
+    const X = function (t) { return L + (t - t0) / (t1 - t0) * (W - L - Rr); };
+    const Y = function (mw) { return T + (l1 - Math.log10(mw)) / (l1 - l0) * (H - T - B); };
+    const o = [];
+    const ink = "currentColor";
+    o.push('<g font-size="10" fill="' + ink + '" opacity=".75">');
+    for (let e = l0; e <= l1; e++) {
+      const y = Y(Math.pow(10, e));
+      o.push('<line x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y + '" y2="' + y + '" stroke="' + ink + '" stroke-opacity=".12"/>');
+      o.push('<text x="' + (L - 4) + '" y="' + (y + 3.5) + '" text-anchor="end">' + (e >= 0 ? String(Math.pow(10, e)) : String(Math.pow(10, e).toPrecision(1))) + "</text>");
+    }
+    const step = [0.5, 1, 2, 5, 10][[0.5, 1, 2, 5, 10].findIndex(function (s) { return (t1 - t0) / s <= 6; })] || 10;
+    for (let v = Math.ceil(t0 / step) * step; v <= t1; v += step) o.push('<text x="' + X(v) + '" y="' + (H - 6) + '" text-anchor="middle">' + +v.toFixed(2) + "</text>");
+    o.push('<text x="' + (L - 4) + '" y="10" text-anchor="end" font-size="9">kDa</text><text x="' + (W - Rr) + '" y="' + (H - B - 4) + '" text-anchor="end" font-size="9">min</text></g>');
+    if (f) {
+      const seg = function (a, b, dash) {
+        const pts = [];
+        for (let k = 0; k <= 40; k++) { const t = a + (b - a) * k / 40, m = f.mw(t); if (isFinite(m) && m > 0) pts.push(X(t).toFixed(1) + "," + Math.max(-50, Math.min(H + 50, Y(m))).toFixed(1)); }
+        o.push('<polyline points="' + pts.join(" ") + '" fill="none" stroke="' + ink + '" stroke-width="1.3"' + (dash ? ' stroke-dasharray="3 3" stroke-opacity=".55"' : "") + "/>");
+      };
+      o.push('<g clip-path="inset(0)">');
+      seg(t0, f.tMin, true); seg(f.tMin, f.tMax, false); seg(f.tMax, t1, true);
+      o.push("</g>");
+      for (const p of samples) o.push('<circle cx="' + X(p.t).toFixed(1) + '" cy="' + Y(p.mw).toFixed(1) + '" r="3.2" fill="none" stroke="' + esc(p.c) + '" stroke-width="1.4"' + (p.x ? ' stroke-dasharray="2 1.5"' : "") + "><title>" + esc(format.fixed(p.t, 2) + " min → " + format.pyFormat(p.mw, ".3g") + " kDa" + (p.x ? " (extrapolated)" : "")) + "</title></circle>");
+    }
+    for (const r of stds) o.push('<circle cx="' + X(r.time).toFixed(1) + '" cy="' + Y(r.mw_kda).toFixed(1) + '" r="3.4" fill="' + (r.use ? "#c2410c" : "none") + '" stroke="#c2410c" stroke-width="1.2"><title>' + esc(r.name + ": " + r.mw_kda + " kDa at " + format.fixed(r.time, 2) + " min") + "</title></circle>");
+    svgEl.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svgEl.innerHTML = o.join("");
+  }
+
+  function bindCalibration() {
+    $("#cal-kit").innerHTML = Object.keys(model.STANDARD_KITS).map(function (k) { return '<option value="' + k + '">' + esc(model.STANDARD_KITS[k].title) + "</option>"; }).join("") + '<option value="custom">Custom list</option>';
+    $("#cal-on").addEventListener("change", function () {
+      if (!doc.calibration.enabled || doc.calibration.trace) return;
+      // pick a run that looks like standards, if there is one
+      results = model.compute(doc, datasets, detCache);
+      const guess = results.traces.find(function (R) { return /std|standard|calib|marker|ladder/i.test(R.label + " " + (R.dataset ? R.dataset.name : "")); });
+      if (guess) { edit(function () { doc.calibration.trace = guess.id; }); results = model.compute(doc, datasets, detCache); autoAssign(true); }
+    });
+    $("#cal-trace").addEventListener("change", function (e) {
+      edit(function () { doc.calibration.trace = e.target.value || null; });
+      if (doc.calibration.trace && !doc.calibration.standards.some(function (st) { return st.time != null; })) { results = model.compute(doc, datasets, detCache); autoAssign(true); }
+    });
+    $("#cal-kit").addEventListener("change", function (e) {
+      const v = e.target.value;
+      edit(function () { doc.calibration.kit = v; if (v !== "custom") doc.calibration.standards = model.kitStandards(v); });
+      if (v !== "custom" && doc.calibration.trace) { results = model.compute(doc, datasets, detCache); autoAssign(true); }
+    });
+    $("#cal-auto").addEventListener("click", function () { results = model.compute(doc, datasets, detCache); autoAssign(false); });
+    $("#cal-clear").addEventListener("click", function () { edit(function () { for (const st of doc.calibration.standards) st.time = null; }); });
+    $("#cal-add").addEventListener("click", function () {
+      edit(function () { doc.calibration.standards.push({ id: model.newId(doc, "std"), name: "Standard", mw_kda: null, time: null, use: true }); doc.calibration.kit = "custom"; });
+      $("#cal-kit").value = "custom";
+      setTimeout(function () { const rows = $$("#cal-table tbody tr"); const last = rows[rows.length - 1]; if (last) $("input[data-f=name]", last).select(); }, 30);
+    });
+    $("#cal-csv").addEventListener("click", async function () { try { const r = await saveFile((doc.figure.name || "chromatogram") + "_calibration.csv", await exportBytes("csv-cal")); if (r !== "declined") toast("Saved calibration CSV."); } catch (err) { toast("Save failed: " + err.message, true); } });
+    $("#lab-preset").addEventListener("change", function (e) {
+      const v = e.target.value; e.target.value = "";
+      if (!v) return;
+      edit(function () { doc.labels.template = v; });
+      syncControls();
+      if (/\{mw/.test(v) && !(results.calibration && results.calibration.fit)) toast("MW fields stay empty until a calibration is fitted (MW calibration panel).", true);
+    });
+    const tb = $("#cal-table tbody");
+    const onEdit = function (e) {
+      const el = e.target, tr = el.closest("tr[data-id]");
+      if (!tr || !el.dataset.f) return;
+      const st = doc.calibration.standards.find(function (x) { return x.id === tr.dataset.id; });
+      if (!st) return;
+      const f = el.dataset.f;
+      if (f === "del" && e.type === "click") { edit(function () { doc.calibration.standards = doc.calibration.standards.filter(function (x) { return x !== st; }); doc.calibration.kit = "custom"; }); return; }
+      if (e.type !== "change") return;
+      edit(function () {
+        if (f === "use") st.use = el.checked;
+        if (f === "name") { st.name = el.value; doc.calibration.kit = "custom"; }
+        if (f === "mw") { const v = parseFloat(el.value); st.mw_kda = isFinite(v) && v > 0 ? v : null; doc.calibration.kit = "custom"; }
+        if (f === "time") st.time = el.value === "" ? null : Number(el.value);
+      });
+      el.blur();
+    };
+    tb.addEventListener("change", onEdit);
+    tb.addEventListener("click", onEdit);
+    $("#sec-cal").addEventListener("toggle", function () { drawCalPlot(); });
+  }
+
+  function autoAssign(quiet) {
+    let msg;
+    edit(function () { msg = model.autoAssignStandards(doc, results); });
+    if (!quiet || msg.assigned < doc.calibration.standards.length) toast(msg.text, msg.assigned === 0);
   }
 
   // ------------------------------------------------------------ annotations panel
@@ -13407,6 +13915,7 @@ table.peaks{border-collapse:collapse;width:100%;font-size:12px}
     $("#peak-table").addEventListener("change", onTableEvent);
     $("#peak-table").addEventListener("focusout", function () { setTimeout(function () { if (!$("#peak-table").contains(document.activeElement)) renderTable(); }, 0); });
     $("#notice-list").addEventListener("click", onNoticeClick);
+    bindCalibration();
     $$(".tabs [role=tab]").forEach(function (b) {
       b.addEventListener("click", function () {
         $$(".tabs [role=tab]").forEach(function (x) { x.setAttribute("aria-selected", String(x === b)); });
